@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ca.mslab.forge.security.RemoteEnrollment
+import ca.mslab.forge.ui.theme.AuraShapes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -63,7 +64,8 @@ internal fun RemoteAccessRow(import: ConnectionImport, configured: Boolean) {
         if (configured) "Cloudflare Access is set up. Import a new file to replace it."
         else "Connect from anywhere without a VPN using a Forge connection file",
         ok = configured) {
-        FilledTonalButton(onClick = import.launch, enabled = !import.busy, contentPadding = PaddingValues(horizontal = 14.dp)) {
+        FilledTonalButton(onClick = import.launch, enabled = !import.busy, shape = AuraShapes.action,
+            contentPadding = PaddingValues(horizontal = 14.dp)) {
             if (import.busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text("Import")
         }
     }

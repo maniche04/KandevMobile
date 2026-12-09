@@ -2,9 +2,12 @@ package ca.mslab.forge.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -22,6 +25,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -31,14 +36,18 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ca.mslab.forge.R
 import ca.mslab.forge.data.TaskSummary
 import ca.mslab.forge.data.db.RuntimeRow
 import ca.mslab.forge.data.sync.LinkState
 import ca.mslab.forge.ui.theme.AuraHairline
 import ca.mslab.forge.ui.theme.AuraShapes
+import ca.mslab.forge.ui.theme.DiagonalSegmentBar
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 import ca.mslab.forge.ui.theme.ForgeTheme
 import ca.mslab.forge.ui.theme.VeiledPanel
+import ca.mslab.forge.ui.theme.pressScale
+import ca.mslab.forge.ui.theme.rememberForgeHaptics
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -70,6 +79,18 @@ internal fun TaskListScreen(model: ConnectionViewModel, listState: LazyListState
         }
         model.error?.let { ErrorNotice(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
         UsageStrip(model)
+        val haptics = rememberForgeHaptics()
+        DiagonalSegmentBar(
+            options = HomeView.entries.map { it.label },
+            selected = HomeView.entries.indexOf(model.homeView).coerceAtLeast(0),
+            onSelect = { idx ->
+                val picked = HomeView.entries[idx]
+                if (picked != model.homeView) haptics.tick()
+                model.chooseHomeView(picked)
+            },
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            height = 38.dp,
+        )
         Box(Modifier.weight(1f).fillMaxWidth()) {
         PullToRefreshBox(isRefreshing = model.busy && model.tasks.isNotEmpty(), onRefresh = model::refresh,
             modifier = Modifier.fillMaxSize()) {
@@ -102,14 +123,13 @@ internal fun TaskListScreen(model: ConnectionViewModel, listState: LazyListState
                             }) { model.openTask(placed.task) }
                     }
                 }
-                item { Spacer(Modifier.height(72.dp)) }
+                item { Spacer(Modifier.height(76.dp)) }
             }
         }
-        ExtendedFloatingActionButton(onClick = { model.clearCreateError(); model.loadLaunchOptions(); composing = true },
-            icon = { Icon(Icons.Rounded.Add, null) }, text = { Text("New task") },
-            shape = AuraShapes.action,
-            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp),
-            containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
+        ForgeNewTaskFab(
+            onClick = { haptics.press(); model.clearCreateError(); model.loadLaunchOptions(); composing = true },
+            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 16.dp),
+        )
         }
     }
     if (switcher) WorkspaceSwitcher(model, onDismiss = { switcher = false }, onSettings = { switcher = false; onSettings() })
@@ -117,31 +137,59 @@ internal fun TaskListScreen(model: ConnectionViewModel, listState: LazyListState
     moving?.let { (task, step) -> MoveTaskSheet(model, task, step) { moving = null } }
 }
 
+/** Sleek chamfered primary action FAB inspired by Hermes Aura's architectural Talk button. */
+@Composable
+private fun ForgeNewTaskFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier
+            .pressScale(interaction)
+            .clip(AuraShapes.action)
+            .background(scheme.primary)
+            .border(0.75.dp, scheme.onPrimary.copy(alpha = 0.22f), AuraShapes.action)
+            .clickable(interaction, ripple(), role = Role.Button, onClick = onClick)
+            .padding(start = 15.dp, end = 19.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Icon(Icons.Rounded.Add, null, Modifier.size(19.dp), tint = scheme.onPrimary)
+        Text("New task", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = scheme.onPrimary, maxLines = 1)
+    }
+}
+
 @Composable
 private fun HomeHeader(model: ConnectionViewModel, onWorkspace: () -> Unit, onSearch: () -> Unit, onSettings: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(ForgeTheme.chrome.copy(alpha = 0.88f))) {
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).clip(AuraShapes.chip).clickable(onClick = onWorkspace).padding(horizontal = 8.dp, vertical = 6.dp)) {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(ForgeTheme.chrome.copy(alpha = 0.80f))) {
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(AuraShapes.chip)
+                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.90f))
+                    .border(0.75.dp, scheme.primary.copy(alpha = 0.35f), AuraShapes.chip),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(painterResource(R.drawable.forge_mark), contentDescription = "Forge", modifier = Modifier.size(22.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f).clip(AuraShapes.chip).clickable(onClick = onWorkspace).padding(horizontal = 4.dp, vertical = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(model.workspace?.name ?: "Choose a workspace", style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Icon(Icons.Rounded.UnfoldMore, "Switch workspace", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        model.workspace?.name ?: "Choose a workspace",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(Icons.Rounded.UnfoldMore, "Switch workspace", Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
                 }
                 ConnectionLine(model)
             }
-            Box {
-                var views by remember { mutableStateOf(false) }
-                IconButton(onClick = { views = true }) { Icon(model.homeView.icon, "View: ${model.homeView.label}") }
-                DropdownMenu(views, { views = false }) {
-                    HomeView.entries.forEach { view ->
-                        DropdownMenuItem(text = { Text(view.label) }, leadingIcon = { Icon(view.icon, null) },
-                            trailingIcon = { if (view == model.homeView) Icon(Icons.Rounded.Check, "Current", tint = MaterialTheme.colorScheme.primary) },
-                            onClick = { views = false; model.chooseHomeView(view) })
-                    }
-                }
-            }
-            IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, "Search tasks") }
-            IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "Settings") }
+            IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, "Search tasks", tint = scheme.onSurfaceVariant) }
+            IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "Settings", tint = scheme.onSurfaceVariant) }
         }
         AuraHairline()
     }
@@ -174,25 +222,24 @@ internal fun ConnectionLine(model: ConnectionViewModel) {
 @Composable
 private fun SectionHeader(section: HomeSection, collapsed: Boolean, onToggle: () -> Unit) {
     val status = ForgeTheme.status
-    Surface(color = ForgeTheme.chrome.copy(alpha = 0.88f)) {
-        Column {
-            Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 7.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (section.attention) Icon(Icons.Rounded.BackHand, null, Modifier.size(14.dp), tint = status.warning)
-                else Box(Modifier.size(8.dp).clip(AuraShapes.chip).background(stepColor(section.color) ?: MaterialTheme.colorScheme.outline))
-                Text(section.title.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
-                    color = if (section.attention) status.warning else MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 0.8.sp)
-                Tag("${section.tasks.size}", mono = true)
-                section.subtitle?.let {
-                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                }
-                Spacer(Modifier.weight(1f))
-                Icon(if (collapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess, if (collapsed) "Expand" else "Collapse",
-                    Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
+    val accent = if (section.attention) status.warning else stepColor(section.color) ?: MaterialTheme.colorScheme.primary
+    Column(Modifier.fillMaxWidth().background(ForgeTheme.chrome.copy(alpha = 0.78f))) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = 16.dp, end = 12.dp, top = 11.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (section.attention) Icon(Icons.Rounded.BackHand, null, Modifier.size(14.dp), tint = status.warning)
+            else Box(Modifier.width(3.dp).height(13.dp).background(accent))
+            Text(section.title.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                color = if (section.attention) status.warning else MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 0.9.sp)
+            Tag("${section.tasks.size}", mono = true)
+            section.subtitle?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             }
-            AuraHairline()
+            Spacer(Modifier.weight(1f))
+            Icon(if (collapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess, if (collapsed) "Expand" else "Collapse",
+                Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
         }
+        AuraHairline(Modifier.alpha(0.65f))
     }
 }
 
@@ -227,64 +274,83 @@ internal fun TaskRowItem(task: TaskSummary, depth: Int, repository: String?, bra
     }
     val vPad = ForgeTheme.density.rowVerticalPadding
     val urgent = task.needsYou()
-    Box(Modifier.fillMaxWidth().padding(start = 10.dp + (depth * 14).dp, end = 10.dp, top = 3.dp, bottom = 3.dp)) {
-        VeiledPanel(
-            modifier = Modifier.fillMaxWidth(),
-            shape = AuraShapes.panel,
-            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (done) 0.62f else 0.84f),
-            borderColor = if (urgent) ForgeTheme.status.warning.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
-            leftAccent = when {
-                urgent -> ForgeTheme.status.warning
-                status.working -> ForgeTheme.status.info
-                else -> null
-            },
+    val highlighted = urgent || status.working
+    val rowContent: @Composable () -> Unit = {
+        Row(
+            Modifier.fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = onLongPress, onLongClickLabel = "Move or archive task")
+                .padding(
+                    start = if (highlighted) 13.dp else 16.dp + (depth * 14).dp,
+                    end = if (highlighted) 12.dp else 16.dp,
+                    top = vPad,
+                    bottom = vPad,
+                ),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
         ) {
-            Row(
-                Modifier.fillMaxWidth()
-                    .combinedClickable(onClick = onClick, onLongClick = onLongPress, onLongClickLabel = "Move or archive task")
-                    .padding(start = 12.dp, end = 12.dp, top = vPad, bottom = vPad),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Box(Modifier.padding(top = 1.dp), contentAlignment = Alignment.Center) {
-                    if (!task.agentProfileId.isNullOrBlank()) {
-                        Box {
-                            AgentBadge(task.agentProfileId, task.agentName, size = 30.dp)
-                            Box(
-                                Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp)
-                                    .size(11.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (status.working) PulseDot(look.color, size = 7.dp, pulsing = true)
-                                else Box(Modifier.size(7.dp).clip(CircleShape).background(look.color))
-                            }
+            Box(Modifier.padding(top = 1.dp), contentAlignment = Alignment.Center) {
+                if (!task.agentProfileId.isNullOrBlank()) {
+                    Box {
+                        AgentBadge(task.agentProfileId, task.agentName, size = 34.dp)
+                        Box(
+                            Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp)
+                                .size(11.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (status.working) PulseDot(look.color, size = 7.dp, pulsing = true)
+                            else Box(Modifier.size(7.dp).clip(CircleShape).background(look.color))
                         }
-                    } else {
-                        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { StatusGlyph(status, look) }
                     }
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (depth > 0) Text("↳", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                        Text(task.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                            color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text(relativeTime(task.lastActivityAt), style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline)
-                    }
-                    Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, inlineContent = agentInline(task.agentProfileId))
-                    if (detail != null) Text(detail, style = MaterialTheme.typography.labelMedium, color = look.color,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = if (status.working) ForgeCodeFont else null)
-                    if (status == AgentStatus.Finished && onMoveToDone != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Agent finished; the card wasn't moved.", style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        TextButton(onClick = onMoveToDone, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) {
-                            Icon(Icons.Rounded.TaskAlt, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp))
-                            Text("Move to Done", style = MaterialTheme.typography.labelLarge)
-                        }
+                } else {
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(AuraShapes.chip)
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.72f))
+                            .border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f), AuraShapes.chip),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        StatusGlyph(status, look)
                     }
                 }
             }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (depth > 0) Text("↳", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                    Text(task.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                        color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(relativeTime(task.lastActivityAt), style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline)
+                }
+                Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, inlineContent = agentInline(task.agentProfileId))
+                if (detail != null) Text(detail, style = MaterialTheme.typography.labelMedium, color = look.color,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = if (status.working) ForgeCodeFont else null)
+                if (status == AgentStatus.Finished && onMoveToDone != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Agent finished; the card wasn't moved.", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onMoveToDone, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) {
+                        Icon(Icons.Rounded.TaskAlt, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp))
+                        Text("Move to Done", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+    if (highlighted) {
+        Box(Modifier.fillMaxWidth().padding(start = 12.dp + (depth * 14).dp, end = 12.dp, top = 4.dp, bottom = 4.dp)) {
+            VeiledPanel(
+                modifier = Modifier.fillMaxWidth(),
+                shape = AuraShapes.panel,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f),
+                borderColor = if (urgent) ForgeTheme.status.warning.copy(alpha = 0.55f) else ForgeTheme.status.info.copy(alpha = 0.42f),
+                leftAccent = if (urgent) ForgeTheme.status.warning else ForgeTheme.status.info,
+            ) { rowContent() }
+        }
+    } else {
+        Column(Modifier.fillMaxWidth()) {
+            rowContent()
+            AuraHairline(Modifier.padding(start = 62.dp + (depth * 14).dp, end = 16.dp).alpha(0.48f))
         }
     }
 }

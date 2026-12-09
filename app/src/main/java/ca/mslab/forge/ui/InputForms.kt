@@ -3,6 +3,7 @@ package ca.mslab.forge.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
+import ca.mslab.forge.ui.theme.AuraShapes
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -64,6 +65,7 @@ internal fun PendingInputDock(model: ConnectionViewModel, pending: PendingInput)
                     fontFamily = if (command != null) ForgeCodeFont else null)
             }
             Button(onClick = { model.inputs.open(pending) }, enabled = !model.inputs.busy,
+                shape = AuraShapes.action,
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = status.warning, contentColor = status.warningContainer)) {
                 Text(if (permission) "Review" else "Answer")

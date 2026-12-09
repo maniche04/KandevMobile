@@ -176,7 +176,7 @@ private fun UsageSheet(usage: UsageView, report: UsageReport, now: Instant, onRe
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                FilledTonalButton(onClick = onRefresh, enabled = !usage.loading,
+                FilledTonalButton(onClick = onRefresh, enabled = !usage.loading, shape = AuraShapes.action,
                     contentPadding = PaddingValues(horizontal = 14.dp)) {
                     if (usage.loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     else Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))

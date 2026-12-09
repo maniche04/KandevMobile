@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import ca.mslab.forge.data.AgentSession
 import ca.mslab.forge.data.QueuedMessage
 import ca.mslab.forge.data.SessionAction
+import ca.mslab.forge.ui.theme.AuraShapes
 import ca.mslab.forge.ui.theme.ForgeTheme
 
 /**
@@ -81,7 +82,7 @@ private fun QueueRow(model: ConnectionViewModel, entry: QueuedMessage, index: In
         if (working) CircularProgressIndicator(Modifier.padding(horizontal = 10.dp).size(16.dp), strokeWidth = 2.dp)
         else {
             // The steer: interrupt this turn and deliver this message now.
-            FilledTonalButton(onClick = { queue.sendNow(entry.id) }, enabled = model.live, modifier = Modifier.height(32.dp),
+            FilledTonalButton(onClick = { queue.sendNow(entry.id) }, enabled = model.live, shape = AuraShapes.action, modifier = Modifier.height(32.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp)) {
                 Icon(Icons.Rounded.Bolt, null, Modifier.size(16.dp)); Spacer(Modifier.width(2.dp))
                 Text("Send now", style = MaterialTheme.typography.labelMedium)
@@ -143,17 +144,17 @@ internal fun SessionEndedBanner(model: ConnectionViewModel, session: AgentSessio
                 if (controller.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (controller.offers(SessionAction.Resume)) Button(onClick = { controller.perform(SessionAction.Resume) }, enabled = enabled) {
+                if (controller.offers(SessionAction.Resume)) Button(onClick = { controller.perform(SessionAction.Resume) }, enabled = enabled, shape = AuraShapes.action) {
                     Icon(Icons.Rounded.Replay, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Resume")
                 }
-                if (controller.offers(SessionAction.NewBranch)) FilledTonalButton(onClick = { controller.perform(SessionAction.NewBranch) }, enabled = enabled) {
+                if (controller.offers(SessionAction.NewBranch)) FilledTonalButton(onClick = { controller.perform(SessionAction.NewBranch) }, enabled = enabled, shape = AuraShapes.action) {
                     Text("Continue on a new branch")
                 }
-                if (controller.offers(SessionAction.FreshStart)) OutlinedButton(onClick = { controller.perform(SessionAction.FreshStart) }, enabled = enabled) {
+                if (controller.offers(SessionAction.FreshStart)) OutlinedButton(onClick = { controller.perform(SessionAction.FreshStart) }, enabled = enabled, shape = AuraShapes.action) {
                     Text("Start fresh")
                 }
                 if (session.state == "COMPLETED") OutlinedButton(onClick = { model.clearCreateError(); model.loadLaunchOptions(); newSession = true },
-                    enabled = model.live) { Text("New session") }
+                    enabled = model.live, shape = AuraShapes.action) { Text("New session") }
             }
             if (!model.live) Text("Connect to resume.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
         }

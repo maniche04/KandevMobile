@@ -124,7 +124,8 @@ internal fun OfflineAlertSettings(serverUrl: String) {
                         relay.setMessage("Pairing failed: ${e.message}. The relay must be reachable over your home network or Tailscale.")
                     } finally { working = false }
                 }
-            }, enabled = !working && url.isNotBlank() && (key.isNotBlank() || status.hasKey) && fcmAvailable, modifier = Modifier.fillMaxWidth()) {
+            }, enabled = !working && url.isNotBlank() && (key.isNotBlank() || status.hasKey) && fcmAvailable,
+                shape = AuraShapes.action, modifier = Modifier.fillMaxWidth()) {
                 if (working) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                 else { Icon(Icons.Rounded.Link, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Pair this phone") }
             }
@@ -136,7 +137,7 @@ internal fun OfflineAlertSettings(serverUrl: String) {
                         .onSuccess { relay.setMessage("Test sent. It should arrive in a few seconds.") }
                     working = false
                 }
-            }, enabled = !working, modifier = Modifier.weight(1f)) { Text("Send test") }
+            }, enabled = !working, shape = AuraShapes.action, modifier = Modifier.weight(1f)) { Text("Send test") }
             TextButton(onClick = { editing = true }) { Text("Change") }
             TextButton(onClick = {
                 scope.launch {
@@ -188,7 +189,7 @@ internal fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
     VeiledPanel(
         modifier = Modifier.fillMaxWidth(),
         shape = AuraShapes.panel,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.80f),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
@@ -199,14 +200,14 @@ internal fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
 internal fun SettingsRow(icon: ImageVector, title: String, detail: String, ok: Boolean = false,
     onClick: (() -> Unit)? = null, action: @Composable () -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+    Row(Modifier.fillMaxWidth().clip(AuraShapes.action)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         IconBadge(icon, size = 34.dp,
             container = if (ok) ForgeTheme.status.successContainer else scheme.surfaceContainerHigh,
             content = if (ok) ForgeTheme.status.success else scheme.onSurfaceVariant)
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(title, style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
             Text(detail, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
         action()

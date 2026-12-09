@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import ca.mslab.forge.data.Executor
 import ca.mslab.forge.data.sync.epochMillis
+import ca.mslab.forge.ui.theme.AuraShapes
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 
 /** Agent profiles flattened for pickers, labelled with their agent ("Opus 5.5 · claude"). */
@@ -115,7 +116,7 @@ internal fun NewTaskSheet(model: ConnectionViewModel, onDismiss: () -> Unit) {
             model.createError?.let { ErrorNotice(it) }
             Button(onClick = {
                 model.createTask(prompt, title, repository, branch, chosenProfile, chosenExecutor, planMode, startAgent)
-            }, enabled = !model.creating && prompt.isNotBlank(), modifier = Modifier.fillMaxWidth().height(50.dp)) {
+            }, enabled = !model.creating && prompt.isNotBlank(), shape = AuraShapes.action, modifier = Modifier.fillMaxWidth().height(50.dp)) {
                 if (model.creating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                 else {
                     Icon(if (startAgent) Icons.Rounded.PlayArrow else Icons.Rounded.Add, null, Modifier.size(18.dp))
@@ -157,7 +158,7 @@ internal fun NewSessionSheet(model: ConnectionViewModel, onDismiss: () -> Unit) 
             }
             model.createError?.let { ErrorNotice(it) }
             Button(onClick = { chosen?.let { model.startNewSession(prompt, it, executorId) } },
-                enabled = !model.creating && prompt.isNotBlank() && chosen != null && model.live, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                enabled = !model.creating && prompt.isNotBlank() && chosen != null && model.live, shape = AuraShapes.action, modifier = Modifier.fillMaxWidth().height(50.dp)) {
                 if (model.creating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                 else { Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Start session") }
             }
@@ -231,7 +232,7 @@ internal fun MoveTaskSheet(model: ConnectionViewModel, task: TaskSummary, initia
                 }
             }
             Button(onClick = { target?.let { model.moveTask(task, it) { onDismiss() } } },
-                enabled = target != null && model.movePreview != null && !model.moveBusy, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                enabled = target != null && model.movePreview != null && !model.moveBusy, shape = AuraShapes.action, modifier = Modifier.fillMaxWidth().height(50.dp)) {
                 if (model.moveBusy && model.movePreview != null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                 else Text(target?.let { "Move to ${it.name}" } ?: "Choose a step")
             }

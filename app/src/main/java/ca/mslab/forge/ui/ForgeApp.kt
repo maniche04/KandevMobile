@@ -150,7 +150,10 @@ private fun ForgeScreen(
     content: @Composable () -> Unit,
 ) {
     ForgeBackdrop(chatVeil = chatVeil, accentOverride = accentOverride) {
-        Scaffold(containerColor = Color.Transparent) { insets ->
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) { insets ->
             Box(
                 Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
                 contentAlignment = Alignment.TopCenter,

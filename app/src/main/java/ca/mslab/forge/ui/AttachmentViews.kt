@@ -14,6 +14,7 @@ import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.ui.graphics.vector.ImageVector
+import ca.mslab.forge.ui.theme.AuraShapes
 import ca.mslab.forge.ui.theme.ForgeTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -140,13 +141,13 @@ internal fun AttachmentPreviewSheet(model: ConnectionViewModel) {
                     bitmap != null -> Image(requireNotNull(bitmap), contentDescription = attachment.name, modifier = Modifier.fillMaxSize())
                     text != null -> CodeLines(requireNotNull(text), Modifier.fillMaxSize())
                     file != null -> EmptyState(attachmentIcon(attachment.mimeType), "Ready", "Open it in another app or save a copy.")
-                    !controller.previewBusy -> FilledTonalButton(onClick = { controller.openPreview(attachment) }) {
+                    !controller.previewBusy -> FilledTonalButton(onClick = { controller.openPreview(attachment) }, shape = AuraShapes.action) {
                         Icon(Icons.Rounded.Download, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Load attachment")
                     }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(modifier = Modifier.weight(1f), onClick = {
+                OutlinedButton(modifier = Modifier.weight(1f), shape = AuraShapes.action, onClick = {
                     runCatching {
                         val uri = FileProvider.getUriForFile(context, context.packageName + ".attachments", requireNotNull(file))
                         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(uri, attachment.mimeType)
@@ -156,7 +157,7 @@ internal fun AttachmentPreviewSheet(model: ConnectionViewModel) {
                     Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Open with…")
                 }
                 Button(onClick = { saveSource = file; save.launch(safeAttachmentName(attachment.name)) }, enabled = file != null && !saving,
-                    modifier = Modifier.weight(1f)) {
+                    shape = AuraShapes.action, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Rounded.SaveAlt, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Save a copy")
                 }
             }

@@ -41,7 +41,9 @@ internal fun SettingsScreen(model: ConnectionViewModel, onClose: () -> Unit) {
     val profile by model.hub.profile.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         ForgeTopBar("Settings", onBack = onClose) {
-            IconButton(onClick = model::refreshWorkspaces, enabled = !model.busy) { Icon(Icons.Rounded.Refresh, "Refresh") }
+            IconButton(onClick = model::refreshWorkspaces, enabled = !model.busy) {
+                Icon(Icons.Rounded.Refresh, "Refresh", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
@@ -86,7 +88,7 @@ internal fun SettingsScreen(model: ConnectionViewModel, onClose: () -> Unit) {
             item {
                 OutlinedButton(onClick = { confirmDisconnect = true }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(48.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    shape = MaterialTheme.shapes.small) {
+                    shape = AuraShapes.action) {
                     Icon(Icons.AutoMirrored.Rounded.Logout, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Disconnect and forget server")
@@ -121,7 +123,7 @@ private fun ConnectionHeader(model: ConnectionViewModel, snapshot: ConnectionSna
     VeiledPanel(
         modifier = Modifier.fillMaxWidth(),
         shape = AuraShapes.panel,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.80f),
         leftAccent = color,
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -130,19 +132,20 @@ private fun ConnectionHeader(model: ConnectionViewModel, snapshot: ConnectionSna
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PulseDot(color, pulsing = link != LinkState.Offline)
-                        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                     }
                     Text(if (link == LinkState.Offline) "Showing saved content" else "via ${model.routeLabel}",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (link == LinkState.Offline) FilledTonalButton(onClick = model::networkAvailable,
+                    shape = AuraShapes.action,
                     contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Retry") }
             }
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f), shape = AuraShapes.chip) {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f), shape = AuraShapes.chip) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.Link, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(address, style = MaterialTheme.typography.bodySmall, fontFamily = ForgeCodeFont,
+                    Text(address, style = MaterialTheme.typography.bodySmall, fontFamily = ForgeCodeFont, color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -163,7 +166,7 @@ private fun Stat(label: String, value: String, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value.ifBlank { "—" }, style = MaterialTheme.typography.bodyMedium, fontFamily = ForgeCodeFont,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+            color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -171,7 +174,7 @@ private fun Stat(label: String, value: String, modifier: Modifier) {
 private fun KeyValue(icon: ImageVector, label: String, value: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
         Text(value, style = MaterialTheme.typography.bodySmall, fontFamily = ForgeCodeFont, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

@@ -222,18 +222,19 @@ private fun TaskTopBar(
     val repoName = repository?.let { model.repositories[it.repositoryId]?.name }
     val branch = model.session?.baseBranch?.takeIf { it.isNotBlank() } ?: repository?.baseBranch
     val git = task?.summary?.git
-    Column(Modifier.fillMaxWidth().background(ForgeTheme.chrome.copy(alpha = 0.90f))) {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(ForgeTheme.chrome.copy(alpha = 0.82f))) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = model::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+            IconButton(onClick = model::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = scheme.onSurface) }
             Column(Modifier.weight(1f).clip(AuraShapes.chip).clickable { switcher = true }.padding(horizontal = 4.dp, vertical = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(task?.title.orEmpty(), style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                    Text(task?.title.orEmpty(), style = MaterialTheme.typography.titleSmall, color = scheme.onSurface, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Icon(Icons.Rounded.ExpandMore, "Switch task", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Rounded.ExpandMore, "Switch task", Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val meta = listOfNotNull(repoName, branch?.let { "⎇ $it" }).joinToString(" · ")
-                    if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false), fontFamily = ForgeCodeFont)
                     if (git != null && (git.additions > 0 || git.deletions > 0)) DiffStat(git.additions, git.deletions)
                 }
@@ -246,11 +247,11 @@ private fun TaskTopBar(
             if (model.session != null) {
                 IconButton(onClick = onSearch) {
                     Icon(Icons.Rounded.Search, "Search messages",
-                        tint = if (model.dev.searchOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                        tint = if (model.dev.searchOpen) scheme.primary else scheme.onSurfaceVariant)
                 }
             }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More", tint = scheme.onSurfaceVariant) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     if (model.session != null) {
                         DropdownMenuItem(text = { Text("Model, mode & usage") }, leadingIcon = { Icon(Icons.Rounded.Tune, null) },
@@ -380,22 +381,24 @@ private fun SessionStrip(model: ConnectionViewModel, onOpenControls: () -> Unit)
         agent == AgentStatus.Background -> look.color to "Background work"
         else -> look.color to agent.label
     }
-    Column(Modifier.fillMaxWidth().background(ForgeTheme.chrome.copy(alpha = 0.78f))) {
-        Row(Modifier.fillMaxWidth().height(42.dp).padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically,
+    val leftLabel = session?.name?.ifBlank { null } ?: model.task?.agentName?.takeIf { it.isNotBlank() } ?: "Agent"
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(ForgeTheme.chrome.copy(alpha = 0.74f))) {
+        Row(Modifier.fillMaxWidth().height(42.dp).padding(start = 10.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box {
                 Row(Modifier.clip(AuraShapes.chip).clickable(enabled = !model.sending) { menu = true }
                     .padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     AgentBadge(session?.agentProfileId?.ifBlank { null } ?: model.task?.agentProfileId, model.task?.agentName, size = 24.dp)
-                    Text(session?.name?.ifBlank { null } ?: model.task?.agentName?.takeIf { it.isNotBlank() } ?: "Agent",
-                        style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 112.dp))
+                    Text(leftLabel,
+                        style = MaterialTheme.typography.labelLarge, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 148.dp))
                     if (model.sessions.size > 1) {
                         val index = model.sessions.indexOfFirst { it.id == session?.id } + 1
-                        Text("$index/${model.sessions.size}", style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline)
+                        Text("$index/${model.sessions.size}", style = ForgeTheme.mono.meta, color = scheme.outline)
                     }
-                    Icon(Icons.Rounded.ArrowDropDown, "Sessions", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
+                    Icon(Icons.Rounded.ArrowDropDown, "Sessions", Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     model.sessions.forEachIndexed { index, item ->
@@ -406,7 +409,7 @@ private fun SessionStrip(model: ConnectionViewModel, onOpenControls: () -> Unit)
                                     Text(item.name.ifBlank { "Session ${index + 1}" } + if (item.primary) " · primary" else "",
                                         style = MaterialTheme.typography.bodyMedium)
                                     Text(listOf(itemVisual.label, relativeTime(item.updatedAt.ifBlank { item.startedAt })).filter { it.isNotBlank() }
-                                        .joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        .joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                                 }
                             },
                             leadingIcon = {
@@ -414,7 +417,7 @@ private fun SessionStrip(model: ConnectionViewModel, onOpenControls: () -> Unit)
                                     AgentMark(item.agentProfileId.ifBlank { null } ?: model.task?.agentProfileId, size = 20.dp)
                                 }
                             },
-                            trailingIcon = { if (session?.id == item.id) Icon(Icons.Rounded.Check, "Current", tint = MaterialTheme.colorScheme.primary) },
+                            trailingIcon = { if (session?.id == item.id) Icon(Icons.Rounded.Check, "Current", tint = scheme.primary) },
                             onClick = { menu = false; if (session?.id != item.id) model.openSession(item) })
                     }
                     if (model.sessions.isNotEmpty()) HorizontalDivider()
@@ -423,34 +426,36 @@ private fun SessionStrip(model: ConnectionViewModel, onOpenControls: () -> Unit)
                 }
             }
             if (newSession) NewSessionSheet(model) { newSession = false }
-            Row(Modifier.weight(1f).clip(AuraShapes.chip).clickable(enabled = stale && !model.sending) { model.retryConversation() },
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(color = dot.copy(alpha = 0.14f), contentColor = dot, shape = AuraShapes.chip,
-                    border = BorderStroke(0.75.dp, dot.copy(alpha = 0.30f))) {
-                    Row(Modifier.padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        if (stale || agent.working) PulseDot(dot, size = 6.5.dp)
-                        else Icon(look.icon, null, Modifier.size(12.dp))
-                        Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+            Surface(
+                modifier = Modifier.clip(AuraShapes.chip).clickable(enabled = stale && !model.sending) { model.retryConversation() },
+                color = dot.copy(alpha = 0.14f),
+                contentColor = dot,
+                shape = AuraShapes.chip,
+                border = BorderStroke(0.75.dp, dot.copy(alpha = 0.30f)),
+            ) {
+                Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (stale || agent.working) PulseDot(dot, size = 6.5.dp)
+                    else Icon(look.icon, null, Modifier.size(12.dp))
+                    Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
-            // Compact tappable Model / Mode / Usage pill
+            Spacer(Modifier.weight(1f))
+            // Compact tappable Model / Mode / Usage pill (never repeats the agent name already shown on the left)
             if (session != null) {
-                val modelLabel = model.dev.models?.activeModelName?.takeIf { it.isNotBlank() }
+                val modelLabel = model.dev.models?.activeModelName?.takeIf { it.isNotBlank() && !it.equals(leftLabel, ignoreCase = true) }
                 val tokLabel = (model.dev.sessionUsage ?: model.dev.taskUsage)?.takeIf { it.tokensTotal > 0L }?.let { formatTokenCount(it.tokensTotal) }
-                val chipText = modelLabel?.take(14) ?: tokLabel
+                val chipText = tokLabel ?: modelLabel?.take(12)
                 Surface(
                     onClick = onOpenControls,
                     shape = AuraShapes.chip,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
-                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = scheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                    border = BorderStroke(0.75.dp, scheme.outlineVariant),
                 ) {
                     Row(Modifier.padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Rounded.Tune, "Session controls", Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Rounded.Tune, "Session controls", Modifier.size(13.dp), tint = scheme.primary)
                         if (chipText != null) {
-                            Text(chipText, style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                            Text(chipText, style = ForgeTheme.mono.meta, color = scheme.onSurface, maxLines = 1)
                         }
                     }
                 }
@@ -529,7 +534,7 @@ private fun ConversationContent(
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(Modifier.fillMaxSize(), state = listState, reverseLayout = true,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     groups.asReversed().forEachIndexed { index, group ->
                         outgoingAt[groups.size - 1 - index]?.let { sent -> items(sent.asReversed(), key = { "out:${it.id}" }) { OutgoingBubble(it) } }
                         if (group.messages.size > 1 && isToolMessage(group.messages.first())) {
@@ -568,10 +573,17 @@ private fun ConversationContent(
                     }
                 }
                 val away by remember { derivedStateOf { listState.firstVisibleItemIndex > 2 } }
-                if (away) SmallFloatingActionButton(onClick = { scope.launch { listState.animateScrollToItem(0) } },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, "Scroll to latest")
+                if (away) Surface(
+                    onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp).size(38.dp),
+                    shape = AuraShapes.chip,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.KeyboardArrowDown, "Scroll to latest", Modifier.size(20.dp))
+                    }
                 }
             }
         }
@@ -703,20 +715,21 @@ private fun Composer(model: ConnectionViewModel, session: ca.mslab.forge.data.Ag
     val queueEnabled = model.live && canQueue && !model.sending && model.draft.isNotBlank() && !model.queue.full
     val enabled = if (queueing) queueEnabled else canSend
     val providerAccent = providerAccentColor(model.task?.agentName ?: session.agentProfileId, ForgeTheme.isDark)
-    Surface(color = ForgeTheme.chrome.copy(alpha = 0.94f)) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(color = ForgeTheme.chrome.copy(alpha = 0.88f), contentColor = scheme.onSurface) {
         Column(Modifier.fillMaxWidth()) {
             PrismaticSpectrumEdge(active = session.state in setOf("RUNNING", "STARTING") || model.draft.isNotBlank(), accentOverride = providerAccent)
-            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 model.sendError?.let { ErrorNotice(it) }
                 model.queue.error?.let { ErrorNotice(it) }
                 if (model.queue.count > 0) QueuePanel(model)
                 AttachmentComposer(model)
                 if (queueing && model.attachments.files.isNotEmpty()) InfoNotice("Files can't be queued. Send them once this turn ends.",
                     Modifier.padding(horizontal = 4.dp), Icons.Rounded.AttachFile)
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IconButton(onClick = onAttach, modifier = Modifier.size(44.dp),
                         enabled = !model.sending && !model.attachments.importing && model.attachments.files.size < MAX_ATTACHMENTS) {
-                        Icon(Icons.Rounded.AttachFile, "Attach files")
+                        Icon(Icons.Rounded.AttachFile, "Attach files", tint = scheme.onSurfaceVariant)
                     }
                     // Hardware keyboards (tablets, Chromebooks): Ctrl/⌘+Enter sends; plain Enter stays a newline.
                     TextField(value = model.draft, onValueChange = model::editDraft,
@@ -725,27 +738,34 @@ private fun Composer(model: ConnectionViewModel, session: ca.mslab.forge.data.Ag
                                 if (enabled) model.submitDraft(); true
                             } else false
                         }, enabled = !model.sending, maxLines = 6,
-                        textStyle = MaterialTheme.typography.bodyMedium,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
                         placeholder = { Text(when (mode) {
                             InputMode.Queue -> "Queue a follow-up…"
                             InputMode.Steer -> "Steer the agent…"
                             else -> "Message the agent…"
-                        }, style = MaterialTheme.typography.bodyMedium) },
+                        }, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant) },
                         shape = AuraShapes.panel,
                         colors = TextFieldDefaults.colors(
                             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                             disabledIndicatorColor = Color.Transparent,
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
-                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainer))
+                            focusedTextColor = scheme.onSurface, unfocusedTextColor = scheme.onSurface,
+                            focusedContainerColor = scheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                            unfocusedContainerColor = scheme.surfaceContainerHigh.copy(alpha = 0.80f),
+                            disabledContainerColor = scheme.surfaceContainer))
                     FilledIconButton(
                         onClick = model::submitDraft,
                         enabled = enabled,
                         shape = AuraShapes.action,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = scheme.primary,
+                            contentColor = scheme.onPrimary,
+                            disabledContainerColor = scheme.surfaceContainerHigh.copy(alpha = 0.80f),
+                            disabledContentColor = scheme.onSurfaceVariant.copy(alpha = 0.50f),
+                        ),
                         modifier = Modifier.size(44.dp),
                     ) {
                         if (model.sending || model.attachments.uploading != null)
-                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = scheme.onPrimary)
                         else if (queueing) Icon(Icons.Rounded.AddToQueue, "Queue follow-up", Modifier.size(20.dp))
                         else Icon(Icons.AutoMirrored.Rounded.Send, if (mode == InputMode.Steer) "Send into this turn" else "Send", Modifier.size(20.dp))
                     }
@@ -881,29 +901,39 @@ private fun AgentMessage(message: ChatMessage, model: ConnectionViewModel, heade
         "message", "content" -> Icons.Rounded.AutoAwesome to (model.task?.agentName?.takeIf { it.isNotBlank() } ?: "Agent")
         else -> Icons.Rounded.Info to (message.metadata?.title ?: message.type.label())
     }
-    Column(Modifier.fillMaxWidth().padding(top = if (header || request) 8.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (header || request) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (message.type in setOf("message", "content")) AgentBadge(model.session?.agentProfileId?.ifBlank { null } ?: model.task?.agentProfileId, model.task?.agentName, size = 20.dp)
-            else Icon(icon, null, Modifier.size(14.dp), tint = if (request) status.warning else MaterialTheme.colorScheme.primary)
+    Column(Modifier.fillMaxWidth().padding(top = if (header || request) 10.dp else 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (header || request) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            if (message.type in setOf("message", "content")) AgentBadge(model.session?.agentProfileId?.ifBlank { null } ?: model.task?.agentProfileId, model.task?.agentName, size = 22.dp)
+            else Icon(icon, null, Modifier.size(15.dp), tint = if (request) status.warning else MaterialTheme.colorScheme.primary)
             Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 color = if (request) status.warning else MaterialTheme.colorScheme.onSurface)
             Text(clockTime(message.createdAt), style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline)
         }
-        VeiledPanel(
-            modifier = Modifier.fillMaxWidth(),
-            shape = AuraShapes.panel,
-            containerColor = ForgeTheme.reply.copy(alpha = 0.84f),
-            borderColor = if (request) status.warning.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-            leftAccent = if (request) status.warning else null,
-        ) {
-            Column(Modifier.fillMaxWidth().padding(start = if (request) 12.dp else 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                MarkdownText(content, Modifier.fillMaxWidth(), if (long && !expanded) 8 else Int.MAX_VALUE)
-                if (long) ShowMore(expanded) { expanded = !expanded }
-                MessageAttachments(message, model)
-                if (request) RequestDetails(message)
-                if (message.requestsInput && !request) InfoNotice("This input type is not supported yet. Respond in the Kandev web client.",
-                    icon = Icons.Rounded.OpenInBrowser)
+        val body: @Composable () -> Unit = {
+            MarkdownText(content, Modifier.fillMaxWidth(), if (long && !expanded) 8 else Int.MAX_VALUE)
+            if (long) ShowMore(expanded) { expanded = !expanded }
+            MessageAttachments(message, model)
+            if (request) RequestDetails(message)
+            if (message.requestsInput && !request) InfoNotice("This input type is not supported yet. Respond in the Kandev web client.",
+                icon = Icons.Rounded.OpenInBrowser)
+        }
+        if (request) {
+            VeiledPanel(
+                modifier = Modifier.fillMaxWidth(),
+                shape = AuraShapes.panel,
+                containerColor = ForgeTheme.reply.copy(alpha = 0.84f),
+                borderColor = status.warning.copy(alpha = 0.50f),
+                leftAccent = status.warning,
+            ) {
+                Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    body()
+                }
+            }
+        } else {
+            // Open full-width editorial prose directly on the atmospheric Aura canvas (no heavy card cage).
+            Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                body()
             }
         }
     }
@@ -992,6 +1022,7 @@ private fun ToolRow(message: ChatMessage, model: ConnectionViewModel, tool: Bool
                     if (tool && shell?.output?.hasOutput == true) {
                         val loading = model.loadingOutputs.contains(message.id)
                         FilledTonalButton(onClick = { model.loadToolOutput(message) }, enabled = !loading,
+                            shape = AuraShapes.action,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
                             Icon(if (model.toolOutputs.containsKey(message.id)) Icons.Rounded.Refresh else Icons.Rounded.Download, null, Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))

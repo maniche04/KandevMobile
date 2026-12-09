@@ -18,6 +18,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.mslab.forge.data.routing.RouteMode
+import ca.mslab.forge.ui.theme.AuraShapes
+import ca.mslab.forge.ui.theme.DiagonalSegmentBar
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 
 private fun RouteMode.title() = when (this) {
@@ -56,14 +58,12 @@ private fun RouteSheet(model: ConnectionViewModel, onDismiss: () -> Unit) {
                 Text("Automatic tries every saved route at once and uses the first that answers. A slow local route never holds up the others.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                modes.forEachIndexed { index, option ->
-                    SegmentedButton(selected = mode == option, onClick = { mode = option },
-                        shape = SegmentedButtonDefaults.itemShape(index, modes.size), icon = {}) {
-                        Text(option.title(), maxLines = 1, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
+            DiagonalSegmentBar(
+                options = modes.map { it.title() },
+                selected = modes.indexOf(mode).coerceAtLeast(0),
+                onSelect = { mode = modes[it] },
+                height = 40.dp,
+            )
             RouteGroup(Icons.Rounded.Dns, "Primary", "Always available") {
                 Text(saved.url.removeSuffix("/"), style = MaterialTheme.typography.bodyMedium, fontFamily = ForgeCodeFont,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -79,7 +79,7 @@ private fun RouteSheet(model: ConnectionViewModel, onDismiss: () -> Unit) {
             InfoNotice("Use direct HTTP only on networks you trust. Cloudflare Access credentials are never sent to these addresses. Routes share history and drafts.",
                 icon = Icons.Rounded.Shield)
             Button(onClick = { model.saveRoutes(local, localToken, tailscale, tailscaleToken, mode); onDismiss() },
-                enabled = !model.busy, modifier = Modifier.fillMaxWidth().height(48.dp), shape = MaterialTheme.shapes.small) {
+                enabled = !model.busy, modifier = Modifier.fillMaxWidth().height(48.dp), shape = AuraShapes.action) {
                 Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Apply routes")
             }
         }

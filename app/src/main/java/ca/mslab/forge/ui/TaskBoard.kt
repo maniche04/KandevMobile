@@ -42,7 +42,7 @@ import ca.mslab.forge.ui.theme.VeiledPanel
 /** Home layouts: a list grouped by step or repository, or the Kandev board. */
 enum class HomeView(val label: String, val icon: ImageVector) {
     Steps("By step", Icons.Rounded.ViewAgenda),
-    Repository("By repository", Icons.Rounded.FolderCopy),
+    Repository("By repo", Icons.Rounded.FolderCopy),
     Board("Board", Icons.Rounded.ViewKanban),
 }
 
@@ -96,12 +96,12 @@ private fun BoardColumnView(model: ConnectionViewModel, column: BoardColumn, ope
     VeiledPanel(
         modifier = modifier.padding(vertical = 6.dp),
         shape = AuraShapes.panel,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.84f),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
     ) {
         Column {
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(8.dp).clip(AuraShapes.chip).background(stepColor(column.step.color) ?: MaterialTheme.colorScheme.outline))
+                Box(Modifier.width(3.dp).height(13.dp).background(stepColor(column.step.color) ?: MaterialTheme.colorScheme.primary))
                 Text(column.step.name.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
                     letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false))
@@ -143,7 +143,7 @@ private fun BoardCard(task: TaskSummary, repository: String?, activity: String?,
             .combinedClickable(onClick = onClick, onLongClick = onLongPress, onLongClickLabel = "Move or archive task"),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(task.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 3,
+            Text(task.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 3,
                 overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (status.working) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = look.color)

@@ -1,5 +1,6 @@
 package ca.mslab.forge.ui.theme
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -12,6 +13,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,9 +37,11 @@ import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -48,16 +52,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -65,24 +69,30 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import ca.mslab.forge.R
 
 /**
- * Procedural tech backdrops crafted specifically for Forge (decoupled from the colour palette).
- * Crisp Compose Canvas engineering surfaces that adapt cleanly to both Light and Dark modes.
+ * Full-screen Forge monochrome architectural engraving artworks, decoupled from the colour palette
+ * so you can pair any colour family with any backdrop.
  */
-enum class ForgeBackdropStyle(val label: String, val detail: String) {
-    Blueprint("Blueprint", "Precision drafting grid with registration reticles"),
-    Lattice("Lattice", "Isometric architectural mesh & angled facets"),
-    Circuit("Circuit", "Subtle PCB signal traces and terminal nodes"),
-    Anvil("Anvil", "Concentric forged-steel radar arcs & crosshairs"),
-    Clean("Clean", "Pure tonal canvas without background geometry");
+enum class ForgeBackdropStyle(val label: String, val detail: String, @DrawableRes val drawable: Int?) {
+    Monolith("Monolith", "Engraved architectural prism sunburst & astrolabe rings", R.drawable.art_forge_monolith),
+    Scanline("Scanline", "CRT halftone scanline forged wave & targeting reticle", R.drawable.art_forge_scanline),
+    Silicon("Silicon", "Engraved processor die & 45° routed bus cathedral", R.drawable.art_forge_silicon),
+    Lattice("Lattice", "Multi-depth isometric wireframe megastructure", R.drawable.art_forge_lattice),
+    Clean("Clean", "Pure tonal canvas without background artwork", null);
 
     companion object {
-        fun of(saved: String?): ForgeBackdropStyle =
-            entries.firstOrNull { it.name.equals(saved, ignoreCase = true) || it.label.equals(saved, ignoreCase = true) } ?: Blueprint
+        fun of(saved: String?): ForgeBackdropStyle = when (saved?.lowercase()) {
+            "blueprint", "monolith" -> Monolith
+            "anvil", "scanline" -> Scanline
+            "circuit", "silicon" -> Silicon
+            "lattice" -> Lattice
+            "clean", "none" -> Clean
+            else -> entries.firstOrNull {
+                it.name.equals(saved, ignoreCase = true) || it.label.equals(saved, ignoreCase = true)
+            } ?: Monolith
+        }
     }
 }
 
@@ -144,9 +154,9 @@ fun Modifier.pressScale(interaction: MutableInteractionSource, pressed: Float = 
 }
 
 /**
- * Full-screen atmospheric Forge procedural backdrop.
- * Combines palette surface, subtle top-right ambient aura (tinted by active provider or palette primary),
- * and razor-sharp Compose Canvas drafting/circuit/lattice/anvil geometry.
+ * Full-height atmospheric Forge engraving backdrop spanning 100% of the viewport.
+ * In Dark mode: monochrome luminous engraving subtly veiled with the palette's tone and provider glow.
+ * In Light mode: luminance-inverted ink-on-paper etching so artwork stays crisp on light surfaces.
  */
 @Composable
 fun ForgeBackdrop(
@@ -159,195 +169,67 @@ fun ForgeBackdrop(
     val isDark = ForgeTheme.isDark
     val canvas = MaterialTheme.colorScheme.surface
     val glow = accentOverride ?: MaterialTheme.colorScheme.primary
-    val lineColor = MaterialTheme.colorScheme.onSurface
-    val accentLine = glow
+    val resId = style.drawable
 
     Box(modifier.fillMaxSize().background(canvas)) {
-        if (style != ForgeBackdropStyle.Clean) {
-            val strength = when {
-                isDark && chatVeil -> 0.68f
-                isDark -> 1.0f
-                chatVeil -> 0.55f
-                else -> 0.85f
-            }
-            Canvas(Modifier.fillMaxSize()) {
-                // Soft ambient radial glow anchored near top-right corner
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            glow.copy(alpha = (if (isDark) 0.14f else 0.06f) * strength),
-                            glow.copy(alpha = (if (isDark) 0.04f else 0.015f) * strength),
-                            Color.Transparent,
+        if (resId != null) {
+            val filter = remember(isDark) {
+                if (isDark) {
+                    ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.14f) })
+                } else {
+                    ColorFilter.colorMatrix(
+                        ColorMatrix(
+                            floatArrayOf(
+                                -0.30f, -0.59f, -0.11f, 0f, 255f,
+                                -0.30f, -0.59f, -0.11f, 0f, 255f,
+                                -0.30f, -0.59f, -0.11f, 0f, 255f,
+                                0f, 0f, 0f, 1f, 0f,
+                            ),
                         ),
-                        center = Offset(size.width * 0.85f, size.height * 0.10f),
-                        radius = size.maxDimension * 0.65f,
-                    ),
-                )
-                // Secondary cooler counter-glow near bottom-left
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            accentLine.copy(alpha = (if (isDark) 0.07f else 0.03f) * strength),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.12f, size.height * 0.86f),
-                        radius = size.maxDimension * 0.50f,
-                    ),
-                )
-
-                val baseAlpha = (if (isDark) 0.075f else 0.055f) * strength
-                val hiAlpha = (if (isDark) 0.16f else 0.11f) * strength
-                when (style) {
-                    ForgeBackdropStyle.Blueprint -> drawBlueprintGrid(lineColor.copy(alpha = baseAlpha), accentLine.copy(alpha = hiAlpha))
-                    ForgeBackdropStyle.Lattice -> drawIsometricLattice(lineColor.copy(alpha = baseAlpha), accentLine.copy(alpha = hiAlpha))
-                    ForgeBackdropStyle.Circuit -> drawCircuitTraces(lineColor.copy(alpha = baseAlpha * 1.15f), accentLine.copy(alpha = hiAlpha))
-                    ForgeBackdropStyle.Anvil -> drawAnvilRadial(lineColor.copy(alpha = baseAlpha * 1.1f), accentLine.copy(alpha = hiAlpha))
-                    ForgeBackdropStyle.Clean -> Unit
+                    )
                 }
             }
-            // Subtle bottom grounding veil so content & docks read crisply
+            Image(
+                painter = painterResource(resId),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.Center,
+                alpha = when {
+                    isDark && chatVeil -> 0.22f
+                    isDark -> 0.30f
+                    chatVeil -> 0.11f
+                    else -> 0.15f
+                },
+                colorFilter = filter,
+                modifier = Modifier.fillMaxSize(),
+            )
             Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.68f to canvas.copy(alpha = if (chatVeil) 0.42f else 0.20f),
-                        1.0f to canvas.copy(alpha = if (chatVeil) 0.64f else 0.45f),
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to glow.copy(alpha = if (isDark) 0.14f else 0.04f),
+                            0.24f to canvas.copy(alpha = if (isDark) 0.32f else 0.56f),
+                            0.72f to canvas.copy(alpha = if (isDark) 0.44f else 0.64f),
+                            1.0f to canvas.copy(alpha = if (isDark) 0.66f else 0.76f),
+                        ),
                     ),
-                ),
+            )
+        } else {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to glow.copy(alpha = if (isDark) 0.08f else 0.03f),
+                            0.35f to Color.Transparent,
+                        ),
+                    ),
             )
         }
-        content()
-    }
-}
-
-private fun DrawScope.drawBlueprintGrid(minor: Color, accent: Color) {
-    val step = 32.dp.toPx()
-    val majorEvery = 4
-    val stroke = 0.75.dp.toPx()
-    val cols = (size.width / step).toInt() + 1
-    val rows = (size.height / step).toInt() + 1
-    for (c in 0..cols) {
-        val x = c * step
-        val isMajor = c % majorEvery == 0
-        drawLine(if (isMajor) accent.copy(alpha = accent.alpha * 0.55f) else minor, Offset(x, 0f), Offset(x, size.height), stroke)
-    }
-    for (r in 0..rows) {
-        val y = r * step
-        val isMajor = r % majorEvery == 0
-        drawLine(if (isMajor) accent.copy(alpha = accent.alpha * 0.55f) else minor, Offset(0f, y), Offset(size.width, y), stroke)
-    }
-    // Precision drafting crosshairs at major intersections
-    val arm = 5.dp.toPx()
-    val crossStroke = 1.dp.toPx()
-    for (c in majorEvery..cols step majorEvery) {
-        for (r in majorEvery..rows step majorEvery) {
-            val x = c * step
-            val y = r * step
-            drawLine(accent, Offset(x - arm, y), Offset(x + arm, y), crossStroke)
-            drawLine(accent, Offset(x, y - arm), Offset(x, y + arm), crossStroke)
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            content()
         }
-    }
-    // Subtle 45° architectural corner brackets
-    val pad = 16.dp.toPx()
-    val bracket = 22.dp.toPx()
-    val bStroke = 1.25.dp.toPx()
-    drawLine(accent, Offset(size.width - pad - bracket, pad), Offset(size.width - pad, pad), bStroke)
-    drawLine(accent, Offset(size.width - pad, pad), Offset(size.width - pad, pad + bracket), bStroke)
-    drawLine(accent, Offset(pad, size.height - pad - bracket), Offset(pad, size.height - pad), bStroke)
-    drawLine(accent, Offset(pad, size.height - pad), Offset(pad + bracket, size.height - pad), bStroke)
-}
-
-private fun DrawScope.drawIsometricLattice(minor: Color, accent: Color) {
-    val spacing = 46.dp.toPx()
-    val stroke = 0.8.dp.toPx()
-    val angle = PI / 6.0 // 30° isometric lines
-    val dx = cos(angle).toFloat()
-    val dy = sin(angle).toFloat()
-    val diag = size.maxDimension * 1.6f
-    val count = ((size.width + size.height) / spacing).toInt() + 4
-    for (i in -count..count) {
-        val offset = i * spacing
-        val color = if (i % 4 == 0) accent.copy(alpha = accent.alpha * 0.65f) else minor
-        drawLine(color, Offset(offset - diag * dx, -diag * dy), Offset(offset + diag * dx, diag * dy), stroke)
-        drawLine(color, Offset(offset + diag * dx, -diag * dy), Offset(offset - diag * dx, diag * dy), stroke)
-    }
-    // Highlighted chamfered diamond focal frame in upper-right quadrant
-    val cx = size.width * 0.78f
-    val cy = size.height * 0.24f
-    val r = 68.dp.toPx()
-    val diamond = Path().apply {
-        moveTo(cx, cy - r * 0.6f)
-        lineTo(cx + r, cy)
-        lineTo(cx, cy + r * 0.6f)
-        lineTo(cx - r, cy)
-        close()
-    }
-    drawPath(diamond, accent, style = Stroke(width = 1.2.dp.toPx()))
-}
-
-private fun DrawScope.drawCircuitTraces(minor: Color, accent: Color) {
-    val unit = 36.dp.toPx()
-    val stroke = 1.dp.toPx()
-    val nodeR = 2.8.dp.toPx()
-    // Deterministic architectural PCB traces routed with 45° chamfers
-    val traces = listOf(
-        listOf(0.05f to 0.14f, 0.24f to 0.14f, 0.30f to 0.20f, 0.62f to 0.20f, 0.68f to 0.14f, 0.94f to 0.14f),
-        listOf(0.96f to 0.28f, 0.76f to 0.28f, 0.68f to 0.36f, 0.42f to 0.36f),
-        listOf(0.04f to 0.48f, 0.20f to 0.48f, 0.28f to 0.56f, 0.52f to 0.56f),
-        listOf(0.95f to 0.64f, 0.72f to 0.64f, 0.64f to 0.72f, 0.28f to 0.72f, 0.22f to 0.78f, 0.06f to 0.78f),
-        listOf(0.14f to 0.88f, 0.48f to 0.88f, 0.54f to 0.82f, 0.86f to 0.82f),
-    )
-    // Subtle dot matrix backing
-    val cols = (size.width / unit).toInt()
-    val rows = (size.height / unit).toInt()
-    for (c in 1..cols) {
-        for (r in 1..rows) {
-            drawCircle(minor, radius = 0.9.dp.toPx(), center = Offset(c * unit, r * unit))
-        }
-    }
-    traces.forEachIndexed { idx, pts ->
-        val path = Path().apply {
-            pts.forEachIndexed { i, (fx, fy) ->
-                val x = size.width * fx
-                val y = size.height * fy
-                if (i == 0) moveTo(x, y) else lineTo(x, y)
-            }
-        }
-        val color = if (idx % 2 == 0) accent.copy(alpha = accent.alpha * 0.75f) else minor
-        drawPath(path, color, style = Stroke(width = stroke))
-        val end = pts.last()
-        val start = pts.first()
-        drawCircle(color, radius = nodeR, center = Offset(size.width * end.first, size.height * end.second), style = Stroke(width = stroke))
-        drawCircle(color, radius = nodeR * 0.55f, center = Offset(size.width * start.first, size.height * start.second))
-    }
-}
-
-private fun DrawScope.drawAnvilRadial(minor: Color, accent: Color) {
-    val cx = size.width * 0.82f
-    val cy = size.height * 0.18f
-    val maxR = size.maxDimension * 0.85f
-    val rings = 7
-    val dash = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 6.dp.toPx()))
-    for (i in 1..rings) {
-        val r = maxR * (i / rings.toFloat())
-        val isAccent = i == 2 || i == 4
-        drawCircle(
-            color = if (isAccent) accent.copy(alpha = accent.alpha * 0.7f) else minor,
-            radius = r,
-            center = Offset(cx, cy),
-            style = Stroke(width = if (isAccent) 1.1.dp.toPx() else 0.75.dp.toPx(), pathEffect = if (i % 2 == 1) dash else null),
-        )
-    }
-    // Radiating precision spokes
-    val spokeCount = 8
-    for (s in 0 until spokeCount) {
-        val rad = (s * 45.0) * PI / 180.0
-        drawLine(
-            minor,
-            Offset(cx + cos(rad).toFloat() * 24.dp.toPx(), cy + sin(rad).toFloat() * 24.dp.toPx()),
-            Offset(cx + cos(rad).toFloat() * maxR, cy + sin(rad).toFloat() * maxR),
-            strokeWidth = 0.7.dp.toPx(),
-        )
     }
 }
 
@@ -485,8 +367,11 @@ fun VeiledPanel(
                 } else Modifier,
             )
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            content()
+        }
+    }
 }
 
 /** Subtle breathing pulse dot with halo, respecting reduced motion. */

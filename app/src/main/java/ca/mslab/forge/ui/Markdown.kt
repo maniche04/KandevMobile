@@ -55,27 +55,58 @@ import ca.mslab.forge.ui.theme.ForgeBodyFace
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 import ca.mslab.forge.ui.theme.ForgeTheme
 
-/** Native text, with parsing off the UI thread and a bounded rendered-span cache. */
+/** Native text, with parsing off the UI thread and a bounded rendered-span cache keyed by theme colors. */
 internal class MarkdownRenderer(context: Context) {
+    private val appContext = context.applicationContext
+    private val codeFont = appContext.resources.getFont(R.font.jetbrains_mono)
     private val cache = object : LruCache<String, Spanned>(2 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Spanned): Int = value.length * 2
     }
-    private val markwon = Markwon.builder(context.applicationContext)
-        .usePlugin(TablePlugin.create(context.applicationContext))
-        .usePlugin(StrikethroughPlugin.create()).usePlugin(TaskListPlugin.create(context.applicationContext))
-        // Bare URLs in agent output become tappable links, like the web client.
-        .usePlugin(LinkifyPlugin.create(Linkify.WEB_URLS))
-        .usePlugin(object : AbstractMarkwonPlugin() {
-            override fun configureTheme(builder: MarkwonTheme.Builder) {
-                builder.codeTypeface(context.resources.getFont(R.font.jetbrains_mono))
+    private val engines = mutableMapOf<Long, Markwon>()
+
+    private fun engineFor(codeBg: Int, codeFg: Int, blockBg: Int, codeSizePx: Int, ruleColor: Int): Markwon {
+        val key = (codeBg.toLong() shl 32) xor (codeFg.toLong() and 0xFFFFFFFFL) xor (codeSizePx.toLong() shl 16)
+        return synchronized(engines) {
+            engines.getOrPut(key) {
+                Markwon.builder(appContext)
+                    .usePlugin(TablePlugin.create(appContext))
+                    .usePlugin(StrikethroughPlugin.create())
+                    .usePlugin(TaskListPlugin.create(appContext))
+                    .usePlugin(LinkifyPlugin.create(Linkify.WEB_URLS))
+                    .usePlugin(object : AbstractMarkwonPlugin() {
+                        override fun configureTheme(builder: MarkwonTheme.Builder) {
+                            builder
+                                .codeTypeface(codeFont)
+                                .codeBlockTypeface(codeFont)
+                                .codeBackgroundColor(codeBg)
+                                .codeTextColor(codeFg)
+                                .codeTextSize(codeSizePx)
+                                .codeBlockBackgroundColor(blockBg)
+                                .codeBlockTextColor(codeFg)
+                                .codeBlockTextSize(codeSizePx)
+                                .headingBreakHeight(0)
+                                .thematicBreakColor(ruleColor)
+                                .blockQuoteColor(ruleColor)
+                        }
+                    }).build()
             }
-        }).build()
-    fun cached(content: String): Spanned? = cache.get(content)
-    suspend fun render(content: String): Spanned = withContext(Dispatchers.Default) {
-        synchronized(markwon) {
-            cache.get(content) ?: markwon.toMarkdown(content).also { cache.put(content, it) }
         }
     }
+
+    private fun cacheKey(content: String, codeBg: Int, codeFg: Int, codeSizePx: Int): String =
+        "$codeBg:$codeFg:$codeSizePx:$content"
+
+    fun cached(content: String, codeBg: Int, codeFg: Int, codeSizePx: Int): Spanned? =
+        cache.get(cacheKey(content, codeBg, codeFg, codeSizePx))
+
+    suspend fun render(content: String, codeBg: Int, codeFg: Int, blockBg: Int, codeSizePx: Int, ruleColor: Int): Spanned =
+        withContext(Dispatchers.Default) {
+            val key = cacheKey(content, codeBg, codeFg, codeSizePx)
+            val mw = engineFor(codeBg, codeFg, blockBg, codeSizePx, ruleColor)
+            synchronized(mw) {
+                cache.get(key) ?: mw.toMarkdown(content).also { cache.put(key, it) }
+            }
+        }
 }
 internal val LocalMarkdown = staticCompositionLocalOf<MarkdownRenderer> { error("Markdown renderer not installed") }
 
@@ -232,14 +263,21 @@ private fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedString
 @Composable
 private fun ProseText(content: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val renderer = LocalMarkdown.current
-    val color = MaterialTheme.colorScheme.onSurface.toArgb()
-    val linkColor = MaterialTheme.colorScheme.primary.toArgb()
+    val scheme = MaterialTheme.colorScheme
+    val color = scheme.onSurface.toArgb()
+    val linkColor = scheme.primary.toArgb()
+    val codeBg = scheme.surfaceContainerHigh.copy(alpha = if (ForgeTheme.isDark) 0.72f else 0.85f).toArgb()
+    val blockBg = scheme.surfaceContainerLow.copy(alpha = 0.86f).toArgb()
+    val codeFg = scheme.onSurface.copy(alpha = 0.94f).toArgb()
+    val ruleColor = scheme.outlineVariant.toArgb()
     val opener = LocalFileOpener.current
     val appearance = remember(context) { Appearance.get(context) }
     val bodyFace by appearance.bodyFace.collectAsStateWithLifecycle()
     val serifReplies by appearance.serifReplies.collectAsStateWithLifecycle()
-    val replySizeSp = ForgeTheme.replyText.fontSize.value
+    val replySizeSp = (ForgeTheme.replyText.fontSize.value * 0.92f).coerceIn(12f, 22f)
+    val codeSizePx = with(density) { (replySizeSp * 0.84f).dp.toPx().toInt() }.coerceAtLeast(24)
     val reading = ForgeTheme.readingLayout
     val fontRes = remember(bodyFace, serifReplies) {
         if (serifReplies) R.font.source_serif_4
@@ -252,22 +290,25 @@ private fun ProseText(content: String, modifier: Modifier = Modifier, maxLines: 
         }
     }
     val resolvedTypeface = remember(context, fontRes) { context.resources.getFont(fontRes) }
-    val rendered by produceState<CharSequence>(renderer.cached(content) ?: content, renderer, content, opener) {
-        val spanned = renderer.render(content)
+    val rendered by produceState<CharSequence>(
+        renderer.cached(content, codeBg, codeFg, codeSizePx) ?: content,
+        renderer, content, opener, codeBg, codeFg, codeSizePx,
+    ) {
+        val spanned = renderer.render(content, codeBg, codeFg, blockBg, codeSizePx, ruleColor)
         value = if (opener == null) spanned else withContext(Dispatchers.Default) { withFileLinks(spanned, opener, linkColor) }
     }
     AndroidView(modifier = modifier, factory = {
         TextView(context).apply {
             typeface = resolvedTypeface
             textSize = replySizeSp
-            setLineSpacing(0f, if (reading) 1.32f else 1.22f)
+            setLineSpacing(0f, if (reading) 1.36f else 1.26f)
             setTextIsSelectable(true)
             movementMethod = LinkMovementMethod.getInstance()
         }
     }, update = {
         it.typeface = resolvedTypeface
         it.textSize = replySizeSp
-        it.setLineSpacing(0f, if (reading) 1.32f else 1.22f)
+        it.setLineSpacing(0f, if (reading) 1.36f else 1.26f)
         it.setTextColor(color); it.setLinkTextColor(linkColor); it.maxLines = maxLines
         if (it.text !== rendered) it.text = rendered
     })

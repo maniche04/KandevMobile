@@ -96,7 +96,7 @@ private fun PlanPanel(model: WorkspaceController) {
     }
     if (snapshot?.plan == null) {
         if (snapshot != null) EmptyState(Icons.Rounded.Checklist, "No plan yet", "The agent hasn't written a plan for this task.") {
-            if (model.connected) FilledTonalButton(onClick = model::editPlan) {
+            if (model.connected) FilledTonalButton(onClick = model::editPlan, shape = AuraShapes.action) {
                 Icon(Icons.Rounded.EditNote, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Write a plan")
             }
         }
@@ -113,7 +113,7 @@ private fun PlanPanel(model: WorkspaceController) {
                     }
                 }
                 FilledTonalButton(onClick = model::editPlan, enabled = model.connected && !model.busy,
-                    contentPadding = PaddingValues(horizontal = 12.dp)) {
+                    shape = AuraShapes.action, contentPadding = PaddingValues(horizontal = 12.dp)) {
                     Icon(Icons.Rounded.Edit, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Edit")
                 }
             }
@@ -134,7 +134,7 @@ private fun PlanEditor(model: WorkspaceController, draft: String) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Edit plan", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             TextButton(onClick = model::cancelPlanEdit, enabled = !model.planSaving) { Text("Cancel") }
-            Button(onClick = model::savePlan, enabled = model.connected && !model.planSaving && draft.isNotBlank()) {
+            Button(onClick = model::savePlan, enabled = model.connected && !model.planSaving && draft.isNotBlank(), shape = AuraShapes.action) {
                 if (model.planSaving) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                 else Text("Save")
             }
@@ -154,17 +154,17 @@ private fun GitActions(model: WorkspaceController, status: GitStatus, dirty: Boo
     val busy = model.gitBusy
     val enabled = model.connected && busy == null
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalButton(onClick = { commit = true }, enabled = enabled && dirty, contentPadding = PaddingValues(horizontal = 12.dp)) {
+        FilledTonalButton(onClick = { commit = true }, enabled = enabled && dirty, shape = AuraShapes.action, contentPadding = PaddingValues(horizontal = 12.dp)) {
             if (busy == "commit") CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             else Icon(Icons.Rounded.Check, null, Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp)); Text("Commit")
         }
-        OutlinedButton(onClick = { model.push(status.repository) }, enabled = enabled, contentPadding = PaddingValues(horizontal = 12.dp)) {
+        OutlinedButton(onClick = { model.push(status.repository) }, enabled = enabled, shape = AuraShapes.action, contentPadding = PaddingValues(horizontal = 12.dp)) {
             if (busy == "push") CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             else Icon(Icons.Rounded.CloudUpload, null, Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp)); Text(if (status.ahead > 0) "Push ${status.ahead}" else "Push")
         }
-        OutlinedButton(onClick = { pr = true }, enabled = enabled, contentPadding = PaddingValues(horizontal = 12.dp)) {
+        OutlinedButton(onClick = { pr = true }, enabled = enabled, shape = AuraShapes.action, contentPadding = PaddingValues(horizontal = 12.dp)) {
             if (busy == "pr") CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             else Icon(Icons.AutoMirrored.Rounded.AltRoute, null, Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp)); Text("Pull request")
@@ -443,11 +443,11 @@ private fun FilesPanel(model: WorkspaceController) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MetaItem(Icons.Rounded.EditNote, "Unsaved · kept on this device", Modifier.weight(1f), color = ForgeTheme.status.warning)
-                        OutlinedButton(onClick = model::cancelFileEdit, enabled = !model.fileSaving,
+                        OutlinedButton(onClick = model::cancelFileEdit, enabled = !model.fileSaving, shape = AuraShapes.action,
                             contentPadding = PaddingValues(horizontal = 12.dp)) {
                             Icon(Icons.Rounded.Close, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Discard")
                         }
-                        Button(onClick = model::saveFile, enabled = model.connected && !model.fileSaving,
+                        Button(onClick = model::saveFile, enabled = model.connected && !model.fileSaving, shape = AuraShapes.action,
                             contentPadding = PaddingValues(horizontal = 14.dp)) {
                             if (model.fileSaving) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                             else Icon(Icons.Rounded.Save, null, Modifier.size(16.dp))

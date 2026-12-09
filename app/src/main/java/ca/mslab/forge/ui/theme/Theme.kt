@@ -2,6 +2,7 @@ package ca.mslab.forge.ui.theme
 
 import android.provider.Settings
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.runtime.Composable
@@ -41,7 +42,7 @@ private val LocalForgeTheme = staticCompositionLocalOf<ForgeThemeState> {
         isDark = false,
         reducedMotion = false,
         density = ForgeDensity.Comfortable,
-        backdrop = ForgeBackdropStyle.Blueprint,
+        backdrop = ForgeBackdropStyle.Monolith,
         spectrumRim = true,
         readingLayout = false,
     )
@@ -67,7 +68,7 @@ object ForgeTheme {
 fun ForgeTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     palette: ForgePalette = ForgePalette.Solstice,
-    backdrop: ForgeBackdropStyle = ForgeBackdropStyle.Blueprint,
+    backdrop: ForgeBackdropStyle = ForgeBackdropStyle.Monolith,
     spectrumRim: Boolean = true,
     bodyFace: ForgeBodyFace = ForgeBodyFace.Sora,
     serifReplies: Boolean = false,
@@ -115,7 +116,8 @@ fun ForgeTheme(
             colorScheme = scheme,
             typography = typography,
             shapes = shapes,
-            content = content,
-        )
+        ) {
+            CompositionLocalProvider(LocalContentColor provides scheme.onSurface, content = content)
+        }
     }
 }
