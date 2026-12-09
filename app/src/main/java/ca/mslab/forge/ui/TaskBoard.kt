@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -34,7 +35,6 @@ import androidx.compose.ui.unit.sp
 import ca.mslab.forge.data.TaskSummary
 import ca.mslab.forge.data.db.StepRow
 import ca.mslab.forge.data.sync.epochMillis
-import ca.mslab.forge.ui.theme.AuraShapes
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 import ca.mslab.forge.ui.theme.ForgeTheme
 import ca.mslab.forge.ui.theme.VeiledPanel
@@ -95,7 +95,7 @@ internal fun TaskBoard(model: ConnectionViewModel, query: String, onMove: (TaskS
 private fun BoardColumnView(model: ConnectionViewModel, column: BoardColumn, open: Set<String>, modifier: Modifier, onMove: (TaskSummary) -> Unit) {
     VeiledPanel(
         modifier = modifier.padding(vertical = 6.dp),
-        shape = AuraShapes.panel,
+        shape = RoundedCornerShape(16.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
     ) {
         Column {
@@ -131,7 +131,7 @@ private fun BoardCard(task: TaskSummary, repository: String?, activity: String?,
     val git = task.summary?.git
     val urgent = task.needsYou()
     VeiledPanel(
-        shape = AuraShapes.action,
+        shape = RoundedCornerShape(12.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
         borderColor = if (urgent) ForgeTheme.status.warning.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant,
         leftAccent = when {

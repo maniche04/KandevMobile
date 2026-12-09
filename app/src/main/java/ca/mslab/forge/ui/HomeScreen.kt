@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -42,7 +43,7 @@ import ca.mslab.forge.ui.theme.AuraShapes
 import ca.mslab.forge.ui.theme.DiagonalSegmentBar
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 import ca.mslab.forge.ui.theme.ForgeTheme
-import ca.mslab.forge.ui.theme.VeiledPanel
+import ca.mslab.forge.ui.theme.providerAccentColor
 import ca.mslab.forge.ui.theme.pressScale
 import ca.mslab.forge.ui.theme.rememberForgeHaptics
 
@@ -218,7 +219,7 @@ private fun SectionHeader(section: HomeSection, collapsed: Boolean, onToggle: ()
             else Box(Modifier.width(3.dp).height(13.dp).background(accent))
             Text(section.title.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
                 color = if (section.attention) status.warning else MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 0.9.sp)
-            Tag("${section.tasks.size}", mono = true)
+            Text("${section.tasks.size}", style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline)
             section.subtitle?.let {
                 Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -262,85 +263,75 @@ internal fun TaskRowItem(task: TaskSummary, depth: Int, repository: String?, bra
     }
     val vPad = ForgeTheme.density.rowVerticalPadding
     val urgent = task.needsYou()
-    val highlighted = urgent || status.working
-    val rowContent: @Composable () -> Unit = {
+    // Rows stay flat, like a message list: no cards, no chamfers. A task that needs you or is
+    // running gets a thin rounded rail and a faint wash, so every row keeps the same alignment.
+    val accent = when {
+        urgent -> ForgeTheme.status.warning
+        status.working -> ForgeTheme.status.info
+        else -> null
+    }
+    Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth()
+                .then(if (accent != null) Modifier.background(accent.copy(alpha = 0.06f)) else Modifier)
                 .combinedClickable(onClick = onClick, onLongClick = onLongPress, onLongClickLabel = "Move or archive task")
-                .padding(
-                    start = if (highlighted) 13.dp else 16.dp + (depth * 14).dp,
-                    end = if (highlighted) 12.dp else 16.dp,
-                    top = vPad,
-                    bottom = vPad,
-                ),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top,
+                .height(IntrinsicSize.Min),
         ) {
-            Box(Modifier.padding(top = 1.dp), contentAlignment = Alignment.Center) {
-                if (!task.agentProfileId.isNullOrBlank()) {
-                    Box {
-                        AgentBadge(task.agentProfileId, task.agentName, size = 34.dp)
+            Box(Modifier.padding(start = 4.dp).width(3.dp).fillMaxHeight().padding(vertical = 6.dp)
+                .clip(CircleShape).background(accent ?: Color.Transparent))
+            Row(
+                Modifier.weight(1f).padding(start = 9.dp + (depth * 14).dp, end = 16.dp, top = vPad, bottom = vPad),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Box(Modifier.padding(top = 1.dp).size(34.dp), contentAlignment = Alignment.Center) {
+                    if (!task.agentProfileId.isNullOrBlank()) {
+                        AgentMark(task.agentProfileId, Modifier.size(26.dp), size = 26.dp,
+                            fallbackTint = providerAccentColor(task.agentName ?: task.agentProfileId, ForgeTheme.isDark)
+                                ?: MaterialTheme.colorScheme.primary)
                         Box(
-                            Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp)
+                            Modifier.align(Alignment.BottomEnd)
                                 .size(11.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (status.working) PulseDot(look.color, size = 7.dp, pulsing = true)
                             else Box(Modifier.size(7.dp).clip(CircleShape).background(look.color))
                         }
-                    }
-                } else {
-                    Box(
-                        Modifier
-                            .size(34.dp)
-                            .clip(AuraShapes.chip)
-                            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.72f))
-                            .border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f), AuraShapes.chip),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        StatusGlyph(status, look)
-                    }
+                    } else StatusGlyph(status, look)
                 }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (depth > 0) Text("↳", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                    Text(task.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                        color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text(relativeTime(task.lastActivityAt), style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline)
-                }
-                Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, inlineContent = agentInline(task.agentProfileId))
-                if (detail != null) Text(detail, style = MaterialTheme.typography.labelMedium, color = look.color,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = if (status.working) ForgeCodeFont else null)
-                if (status == AgentStatus.Finished && onMoveToDone != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Agent finished; the card wasn't moved.", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onMoveToDone, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) {
-                        Icon(Icons.Rounded.TaskAlt, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp))
-                        Text("Move to Done", style = MaterialTheme.typography.labelLarge)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (depth > 0) Text("↳", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                        Text(task.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                            color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(relativeTime(task.lastActivityAt), style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline)
+                    }
+                    Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, inlineContent = agentInline(task.agentProfileId))
+                    if (detail != null) Text(detail, style = MaterialTheme.typography.labelMedium, color = look.color,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = if (status.working) ForgeCodeFont else null)
+                    if (status == AgentStatus.Finished && onMoveToDone != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Agent finished; the card wasn't moved.", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        TextButton(onClick = onMoveToDone, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) {
+                            Icon(Icons.Rounded.TaskAlt, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp))
+                            Text("Move to Done", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             }
         }
+        RowSeparator(Modifier.padding(start = 62.dp + (depth * 14).dp))
     }
-    if (highlighted) {
-        Box(Modifier.fillMaxWidth().padding(start = 12.dp + (depth * 14).dp, end = 12.dp, top = 4.dp, bottom = 4.dp)) {
-            VeiledPanel(
-                modifier = Modifier.fillMaxWidth(),
-                shape = AuraShapes.panel,
-                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f),
-                borderColor = if (urgent) ForgeTheme.status.warning.copy(alpha = 0.55f) else ForgeTheme.status.info.copy(alpha = 0.42f),
-                leftAccent = if (urgent) ForgeTheme.status.warning else ForgeTheme.status.info,
-            ) { rowContent() }
-        }
-    } else {
-        Column(Modifier.fillMaxWidth()) {
-            rowContent()
-            AuraHairline(Modifier.padding(start = 62.dp + (depth * 14).dp, end = 16.dp).alpha(0.48f))
-        }
-    }
+}
+
+/** A hairline that starts under the row's text and fades out before the edge: rows read as a list, not a stack of cards. */
+@Composable
+private fun RowSeparator(modifier: Modifier = Modifier) {
+    val line = MaterialTheme.colorScheme.outlineVariant
+    Box(modifier.fillMaxWidth().height(0.75.dp).background(Brush.horizontalGradient(
+        0f to line.copy(alpha = 0.55f), 0.7f to line.copy(alpha = 0.25f), 1f to Color.Transparent)))
 }
 
 /** The provider logo, sized to the line it sits in, for `appendInlineContent("agent", …)`. */
