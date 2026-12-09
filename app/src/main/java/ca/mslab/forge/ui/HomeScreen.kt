@@ -2,7 +2,6 @@ package ca.mslab.forge.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,7 +24,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -36,7 +34,6 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import ca.mslab.forge.R
 import ca.mslab.forge.data.TaskSummary
 import ca.mslab.forge.data.db.RuntimeRow
 import ca.mslab.forge.data.sync.LinkState
@@ -163,16 +160,7 @@ private fun HomeHeader(model: ConnectionViewModel, onWorkspace: () -> Unit, onSe
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().background(ForgeTheme.chrome.copy(alpha = 0.80f))) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(34.dp)
-                    .clip(AuraShapes.chip)
-                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.90f))
-                    .border(0.75.dp, scheme.primary.copy(alpha = 0.35f), AuraShapes.chip),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(painterResource(R.drawable.forge_mark), contentDescription = "Forge", modifier = Modifier.size(22.dp))
-            }
+            ForgeMarkBadge(size = 36.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f).clip(AuraShapes.chip).clickable(onClick = onWorkspace).padding(horizontal = 4.dp, vertical = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

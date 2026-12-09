@@ -1,6 +1,7 @@
 package ca.mslab.forge.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -12,13 +13,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ca.mslab.forge.R
 import ca.mslab.forge.ui.theme.AuraHairline
 import ca.mslab.forge.ui.theme.AuraShapes
 import ca.mslab.forge.ui.theme.ForgeCodeFont
@@ -304,6 +308,30 @@ private fun Notice(
             Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = accent)
             Text(message, style = MaterialTheme.typography.bodyMedium, color = content)
         }
+    }
+}
+
+/** Signature Forge Aura obsidian-and-bronze chamfered emblem medallion (high contrast in both Light and Dark modes). */
+@Composable
+internal fun ForgeMarkBadge(size: Dp = 36.dp, modifier: Modifier = Modifier) {
+    val shape = if (size >= 52.dp) AuraShapes.panel else AuraShapes.chip
+    Box(
+        modifier
+            .size(size)
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF281D15), Color(0xFF130F0C), Color(0xFF0A0908)),
+                ),
+            )
+            .border(0.85.dp, Color(0x66D99A62), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painterResource(R.drawable.forge_mark),
+            contentDescription = "Forge",
+            modifier = Modifier.size(size * 0.72f),
+        )
     }
 }
 

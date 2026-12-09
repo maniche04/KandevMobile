@@ -1,6 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- In-app Forge Aura architectural emblem (matches the launcher mark across Home, Splash, and Connect). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp" android:height="48dp"
-    android:viewportWidth="32" android:viewportHeight="32">
-    <path android:fillColor="#a64b32" android:pathData="M4,15h24l-6,6h-5v4h5v3H10v-3h5v-4H9z" />
-    <path android:fillColor="#e9a17e" android:pathData="M17,2l1.8,4.2L23,8l-4.2,1.8L17,14l-1.8,-4.2L11,8l4.2,-1.8z" />
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="50"
+    android:viewportHeight="50">
+    <group
+        android:translateX="-29"
+        android:translateY="-29">
+        <path
+            android:fillColor="#FFF6F1EB"
+            android:pathData="M41,32 L75.5,32 L70,42 L45.5,42 L45.5,49.5 L36,44.2 L36,37 Z" />
+        <path
+            android:fillColor="#FFF6F1EB"
+            android:pathData="M36,63.8 L45.5,58.5 L45.5,71.5 L40.5,76.5 L36,76.5 Z" />
+        <path
+            android:fillColor="#FFD99658"
+            android:pathData="M48.8,49.5 L66.2,49.5 L61.4,58.5 L48.8,58.5 Z" />
+        <path
+            android:fillColor="#FFF2BF80"
+            android:pathData="M48.8,49.5 L66.2,49.5 L65.0,51.7 L48.8,51.7 Z" />
+        <path
+            android:fillColor="#FFB87038"
+            android:pathData="M48.8,56.6 L62.4,56.6 L61.4,58.5 L48.8,58.5 Z" />
+        <path
+            android:fillColor="#FFF2BF80"
+            android:pathData="M33.5,47.0 L45.5,54.0 L33.5,61.0 L33.5,56.2 L37.4,54.0 L33.5,51.8 Z" />
+        <path
+            android:fillColor="#FFF2BF80"
+            android:pathData="M72.5,48.2 L74.4,52.1 L78.3,54.0 L74.4,55.9 L72.5,59.8 L70.6,55.9 L66.7,54.0 L70.6,52.1 Z" />
+    </group>
 </vector>

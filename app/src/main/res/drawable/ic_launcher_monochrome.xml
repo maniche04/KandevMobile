@@ -1,7 +1,23 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Forge F with a terminal prompt notch; within the adaptive icon safe zone. -->
-    <group android:scaleX="0.08" android:scaleY="0.08" android:translateX="-0.48" android:translateY="2.96">
-        <path android:fillColor="#FF000000" android:pathData="M546,330 L925,330 Q953,330 941,355 L886,454 Q866,491 833,491 L568,491 L568,558 L799,558 Q833,558 817,588 L769,673 Q756,698 727,698 L568,698 L568,885 Q568,945 518,945 L438,945 Q418,945 418,925 L418,740 L588,643 Q604,631 588,619 L428,528 Q418,522 418,507 L418,447 Q418,419 440,401 L518,340 Q531,330 546,330 Z M418,561 L535,629 L418,698 Z"/>
-    </group>
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material You themed-icon monochrome layer: exact Forge Aura architectural F + terminal chevron + ember spark. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M41,32 L75.5,32 L70,42 L45.5,42 L45.5,49.5 L36,44.2 L36,37 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M36,63.8 L45.5,58.5 L45.5,71.5 L40.5,76.5 L36,76.5 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M48.8,49.5 L66.2,49.5 L61.4,58.5 L48.8,58.5 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M33.5,47.0 L45.5,54.0 L33.5,61.0 L33.5,56.2 L37.4,54.0 L33.5,51.8 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M72.5,48.2 L74.4,52.1 L78.3,54.0 L74.4,55.9 L72.5,59.8 L70.6,55.9 L66.7,54.0 L70.6,52.1 Z" />
 </vector>

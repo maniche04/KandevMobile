@@ -1,4 +1,42 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFF7F5F0" android:pathData="M0,0 H108 V108 H0 Z"/>
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Volcanic obsidian ground with warm forge zenith glow, bronze sheen, and architectural octagon crest. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="54"
+                android:centerY="32"
+                android:gradientRadius="78"
+                android:type="radial">
+                <item android:color="#FF2B1E15" android:offset="0.0" />
+                <item android:color="#FF14100D" android:offset="0.56" />
+                <item android:color="#FF090807" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Subtle diagonal bronze architectural sheen across upper-right -->
+    <path
+        android:fillColor="#1AD99A62"
+        android:pathData="M54,0 L108,0 L108,54 L68,14 Z" />
+    <!-- Subtle lower-left forge heat counter-sheen -->
+    <path
+        android:fillColor="#10D99A62"
+        android:pathData="M0,62 L46,108 L0,108 Z" />
+    <!-- Hairline chamfered architectural octagon crest cleanly inside circle & squircle safe zones -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M39,23 L69,23 L85,39 L85,69 L69,85 L39,85 L23,69 L23,39 Z"
+        android:strokeColor="#3CD99A62"
+        android:strokeWidth="1.1" />
+    <!-- Subtle inner precision ring echo -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,27 A27,27 0 1,0 54,81 A27,27 0 1,0 54,27 Z"
+        android:strokeColor="#1AD99A62"
+        android:strokeWidth="0.75" />
 </vector>

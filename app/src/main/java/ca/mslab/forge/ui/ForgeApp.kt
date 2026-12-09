@@ -7,7 +7,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -41,7 +39,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import ca.mslab.forge.notify.AgentNotifications
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ca.mslab.forge.BuildConfig
-import ca.mslab.forge.R
 import androidx.compose.ui.graphics.Color
 import ca.mslab.forge.data.TARGET_KANDEV_VERSION
 import ca.mslab.forge.data.Workspace
@@ -167,7 +164,7 @@ private fun ForgeScreen(
 @Composable
 private fun Splash() {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Image(painterResource(R.drawable.forge_mark), contentDescription = null, modifier = Modifier.size(72.dp))
+        ForgeMarkBadge(size = 76.dp)
         Spacer(Modifier.height(20.dp))
         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
         Spacer(Modifier.height(12.dp))
@@ -189,7 +186,7 @@ private fun ConnectionForm(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Image(painterResource(R.drawable.forge_mark), contentDescription = null, modifier = Modifier.size(64.dp))
+                ForgeMarkBadge(size = 64.dp)
                 Text("Forge", style = MaterialTheme.typography.headlineLarge)
                 Text("Your Kandev tasks, agents and code — in your pocket.",
                     style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
