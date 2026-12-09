@@ -42,10 +42,16 @@ import ca.mslab.forge.notify.AgentNotifications
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ca.mslab.forge.BuildConfig
 import ca.mslab.forge.R
+import androidx.compose.ui.graphics.Color
 import ca.mslab.forge.data.TARGET_KANDEV_VERSION
 import ca.mslab.forge.data.Workspace
+import ca.mslab.forge.ui.theme.AuraShapes
+import ca.mslab.forge.ui.theme.ForgeBackdrop
 import ca.mslab.forge.ui.theme.ForgeCodeFont
+import ca.mslab.forge.ui.theme.ForgePrimaryButton
 import ca.mslab.forge.ui.theme.ForgeTheme
+import ca.mslab.forge.ui.theme.VeiledPanel
+import ca.mslab.forge.ui.theme.providerAccentColor
 
 private enum class Screen { Splash, Connect, Tasks, Settings, Task }
 
@@ -103,8 +109,12 @@ fun ForgeApp(model: ConnectionViewModel = viewModel()) {
     }
     BackHandler(enabled = screen == Screen.Task, onBack = model::back)
     BackHandler(enabled = screen == Screen.Settings) { settingsOpen = false }
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val dark = ForgeTheme.isDark
     val agentIcon = remember(model, dark) { { id: String? -> model.agentIcon(id, dark) } }
+    val providerGlow = remember(screen, model.task?.agentName, model.task?.agentProfileId, model.session?.agentProfileId, dark) {
+        if (screen == Screen.Task) providerAccentColor(model.task?.agentName ?: model.session?.agentProfileId ?: model.task?.agentProfileId, dark)
+        else null
+    }
     // Tablets and unfolded foldables: forms stay a comfortable column, while the board and the task workspace
     // (diffs, files, terminal) use the whole width; the chat itself keeps a readable measure inside it.
     val maxWidth = when (screen) {
@@ -113,7 +123,7 @@ fun ForgeApp(model: ConnectionViewModel = viewModel()) {
         else -> 720.dp
     }
     CompositionLocalProvider(LocalMarkdown provides markdown, LocalAgentIcon provides agentIcon) {
-        ForgeScreen(maxWidth) {
+        ForgeScreen(maxWidth = maxWidth, chatVeil = screen == Screen.Task, accentOverride = providerGlow) {
             AnimatedContent(screen, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "screen") { current ->
                 when (current) {
                     Screen.Splash -> Splash()
@@ -133,13 +143,20 @@ fun ForgeApp(model: ConnectionViewModel = viewModel()) {
 }
 
 @Composable
-private fun ForgeScreen(maxWidth: Dp = 720.dp, content: @Composable () -> Unit) {
-    Scaffold(containerColor = MaterialTheme.colorScheme.background) { insets ->
-        Box(
-            Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Box(Modifier.widthIn(max = maxWidth).fillMaxSize()) { content() }
+private fun ForgeScreen(
+    maxWidth: Dp = 720.dp,
+    chatVeil: Boolean = false,
+    accentOverride: Color? = null,
+    content: @Composable () -> Unit,
+) {
+    ForgeBackdrop(chatVeil = chatVeil, accentOverride = accentOverride) {
+        Scaffold(containerColor = Color.Transparent) { insets ->
+            Box(
+                Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Box(Modifier.widthIn(max = maxWidth).fillMaxSize()) { content() }
+            }
         }
     }
 }
@@ -185,7 +202,12 @@ private fun ConnectionForm(
         }
         item { RemoteAccessSettings(onRemoteApproved) }
         item {
-            ElevatedCard(colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            VeiledPanel(
+                modifier = Modifier.fillMaxWidth(),
+                shape = AuraShapes.panel,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
+                leftAccent = MaterialTheme.colorScheme.primary,
+            ) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         IconBadge(Icons.Rounded.Dns)
@@ -201,7 +223,7 @@ private fun ConnectionForm(
                         label = { Text("Server address") },
                         placeholder = { Text("https://forge.example.com") },
                         leadingIcon = { Icon(Icons.Rounded.Link, null) },
-                        shape = MaterialTheme.shapes.small,
+                        shape = AuraShapes.panel,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     )
                     OutlinedTextField(
@@ -215,25 +237,20 @@ private fun ConnectionForm(
                                     if (showToken) "Hide token" else "Show token")
                             }
                         },
-                        shape = MaterialTheme.shapes.small,
+                        shape = AuraShapes.panel,
                         visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         supportingText = { Text("Only needed when authentication is enabled. Use HTTPS for tokens.") },
                     )
                     if (error != null) ErrorNotice(error)
-                    Button(
-                        onClick = onConnect, enabled = !busy && serverUrl.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
-                        shape = MaterialTheme.shapes.small,
-                    ) {
-                        if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary)
-                        else {
-                            Icon(Icons.Rounded.Bolt, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Connect")
-                        }
-                    }
+                    ForgePrimaryButton(
+                        text = "Connect",
+                        icon = Icons.Rounded.Bolt,
+                        enabled = serverUrl.isNotBlank(),
+                        busy = busy,
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        onClick = onConnect,
+                    )
                 }
             }
         }
@@ -246,8 +263,14 @@ private fun ConnectionForm(
 
 @Composable
 internal fun WorkspaceRow(workspace: Workspace, selected: Boolean, onClick: () -> Unit) {
-    Surface(Modifier.fillMaxWidth().clickable(onClick = onClick), shape = MaterialTheme.shapes.medium,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
+    VeiledPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = AuraShapes.panel,
+        containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f) else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.86f),
+        borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        leftAccent = if (selected) MaterialTheme.colorScheme.primary else null,
+        onClick = onClick,
+    ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             IconBadge(Icons.Rounded.Workspaces,
                 container = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,

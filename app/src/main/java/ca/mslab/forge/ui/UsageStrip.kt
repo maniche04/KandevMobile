@@ -1,6 +1,7 @@
 package ca.mslab.forge.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -28,8 +29,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.mslab.forge.data.*
+import ca.mslab.forge.ui.theme.AuraShapes
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 import ca.mslab.forge.ui.theme.ForgeTheme
+import ca.mslab.forge.ui.theme.VeiledPanel
+import ca.mslab.forge.ui.theme.providerAccentColor
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.delay
@@ -95,7 +99,8 @@ internal fun UsageStrip(usage: UsageView, onRefresh: () -> Unit, logos: UsageLog
             verticalAlignment = Alignment.CenterVertically) {
             items(shown, key = { it.id }) { provider -> UsageChip(logos, provider, now, stale) { open = true } }
             if (stale || usage.problem != null) item(key = "state") {
-                Surface(onClick = { open = true }, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer,
+                Surface(onClick = { open = true }, shape = AuraShapes.chip, color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.height(32.dp)) {
                     Box(Modifier.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
                         Icon(if (usage.problem == UsageProblem.Offline) Icons.Rounded.CloudOff else Icons.Rounded.History,
@@ -118,7 +123,9 @@ private fun UsageChip(logos: UsageLogo, provider: ProviderQuota, now: Instant, s
     val spoken = windows.joinToString("; ") { w ->
         "${w.title} ${percent(w.remainingPercent)} left" + (w.resetAt?.let { countdown(it, now) }?.let { ", resets in $it" } ?: "")
     }
-    Surface(onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    val providerTint = providerAccentColor(provider.id, ForgeTheme.isDark) ?: MaterialTheme.colorScheme.outlineVariant
+    Surface(onClick = onClick, shape = AuraShapes.chip, color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+        border = BorderStroke(0.75.dp, providerTint.copy(alpha = 0.40f)),
         modifier = Modifier.height(32.dp).alpha(if (stale) 0.6f else 1f).testTag("usage-chip-${provider.id}")
             .semantics { contentDescription = "${provider.name}: $spoken. Opens usage details." }) {
         Row(Modifier.padding(start = 8.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically,
@@ -207,7 +214,14 @@ private fun UsageSheet(usage: UsageView, report: UsageReport, now: Instant, onRe
 
 @Composable
 private fun ProviderCard(logos: UsageLogo, provider: ProviderQuota, now: Instant, zone: ZoneId) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large) {
+    val accent = providerAccentColor(provider.id, ForgeTheme.isDark) ?: MaterialTheme.colorScheme.primary
+    VeiledPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = AuraShapes.panel,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.90f),
+        borderColor = accent.copy(alpha = 0.35f),
+        leftAccent = accent,
+    ) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ProviderLogo(logos, provider.id, 22.dp)

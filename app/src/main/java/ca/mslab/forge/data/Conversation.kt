@@ -3,6 +3,7 @@ package ca.mslab.forge.data
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 @Serializable
@@ -206,6 +207,9 @@ internal fun orderedMessages(messages: Collection<ChatMessage>): List<ChatMessag
 
 @Serializable
 data class MessageMetadata(val title: String? = null, val status: String? = null, val normalized: NormalizedTool? = null,
+    @SerialName("tool_name") val toolName: String? = null,
+    val args: JsonElement? = null,
+    val result: JsonElement? = null,
     @SerialName("pending_id") val pendingId: String? = null,
     @SerialName("request_id") val requestId: String? = null,
     val options: List<PermissionOption> = emptyList(),
@@ -224,9 +228,19 @@ data class MessageMetadata(val title: String? = null, val status: String? = null
 data class PermissionResolution(val source: String? = null, @SerialName("actor_kind") val actorKind: String? = null,
     val result: String? = null, @SerialName("option_kind") val optionKind: String? = null)
 @Serializable
-data class NormalizedTool(@SerialName("shell_exec") val shell: ShellExecution? = null,
+data class NormalizedTool(
+    val kind: String? = null,
+    val generic: GenericTool? = null,
+    @SerialName("shell_exec") val shell: ShellExecution? = null,
     @SerialName("read_file") val readFile: FileRef? = null,
-    @SerialName("modify_file") val modifyFile: FileRef? = null)
+    @SerialName("modify_file") val modifyFile: FileRef? = null,
+)
+@Serializable
+data class GenericTool(
+    val name: String? = null,
+    val input: JsonElement? = null,
+    val output: JsonElement? = null,
+)
 @Serializable
 data class FileRef(@SerialName("file_path") val path: String = "")
 
@@ -262,7 +276,8 @@ internal fun conversationGroups(messages: List<ChatMessage>, breaks: Collection<
         val previous = groups.lastOrNull()?.lastOrNull()
         val cut = previous != null && cuts.any { java.time.Instant.parse(previous.createdAt) <= it && it < java.time.Instant.parse(message.createdAt) }
         if (isToolMessage(message) && previous != null && isToolMessage(previous) && previous.turnId == message.turnId && !message.requestsInput &&
-            message.imageReadPath == null && previous.imageReadPath == null && !cut)
+            message.imageReadPath == null && previous.imageReadPath == null &&
+            !isStandaloneRichTool(message) && !isStandaloneRichTool(previous) && !cut)
             groups.last().add(message)
         else groups.add(mutableListOf(message))
     }

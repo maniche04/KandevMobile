@@ -24,6 +24,10 @@ exhaust its RAM. Use the shared remote emulator supplied by the operator or a ph
 Do not invent an endpoint. If the required device is unreachable, stop device work and report it.
 Plain builds and unit/lint checks do not require a device.
 
+The shared emulator is **off when not in use** to save RAM on its host. Start it before device
+work (the operator's host runs it as a container; ask the operator if you lack access) and stop
+it again when the device work is done. An unreachable emulator usually just means it is stopped.
+
 Before any instrumentation run, connect to the supplied endpoint and confirm it is `device`,
 not `offline`. Set ANDROID_SERIAL when more than one target is present:
 

@@ -153,6 +153,13 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         if (!live) throw IOException("Not connected")
         link.request(action, payload)
     }, { cache }, { api })
+    internal val dev = DevWorkflowController(viewModelScope, { action, payload ->
+        if (!live) throw IOException("Not connected")
+        link.request(action, payload)
+    }, { api }, onSessionRenamed = { sid, newName ->
+        session = session?.let { if (it.id == sid) it.copy(name = newName) else it }
+        sessions = sessions.map { if (it.id == sid) it.copy(name = newName) else it }
+    })
     private var inputTurns by mutableStateOf<List<SessionTurn>?>(null)
     /** When the agent's current turn began, for the "working for 2m" timer. */
     val turnStartedAt: String? get() = inputTurns?.filter { it.completedAt == null }?.maxByOrNull { it.startedAt }?.startedAt
@@ -488,6 +495,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         sendError = null
         toolOutputs = emptyMap(); outputErrors = emptyMap(); loadingOutputs = emptySet()
         tools.selectSession(task?.id.orEmpty(), selected)
+        dev.bind(workspace?.id.orEmpty(), task?.id.orEmpty(), selected.id)
         inputTurns = null
         queue.selectSession(selected.id)
         attachments.selectSession(selected.id)
@@ -532,6 +540,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                     live = false
                     liveStatus = if (state == LinkState.Connecting) "Connecting…" else "Offline"
                     tools.onDisconnected()
+                    dev.onDisconnected()
                     return@collectLatest
                 }
                 var backoff = 1_000L
@@ -542,6 +551,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                         live = false
                         liveStatus = "Connection interrupted · retrying"
                         tools.onDisconnected()
+                        dev.onDisconnected()
                     }
                     withTimeoutOrNull(backoff) { networkWake.receive() }
                     backoff = (backoff * 2).coerceAtMost(15_000L)
@@ -565,11 +575,13 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             liveStatus = "Live"
             cacheNotice = null
             tools.onConnected()
+            dev.onConnected()
             launch { queue.refresh() }
             refreshHistory(connection, selected.id, reuseOlder = true)
             for (event in inbox) {
                 val payload = event.payload
                 tools.onEvent(event)
+                dev.onEvent(event)
                 if (payload["session_id"]?.jsonPrimitive?.content != selected.id) continue
                 when (event.action) {
                     "session.conversation.changed" -> {
@@ -600,6 +612,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                                 val buffered = inbox.tryReceive().getOrNull() ?: break
                                 updateSessionState(buffered, selected.id)
                                 tools.onEvent(buffered)
+                                dev.onEvent(buffered)
                             }
                             projection = subscribeConversation(selected.id, scopeId)
                             refreshHistory(connection, selected.id)
@@ -1107,6 +1120,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         syncingHistory = false
         liveStatus = "Paused"
         tools.onDisconnected()
+        dev.onDisconnected()
     }
 
     private fun stopConversation() {
@@ -1128,6 +1142,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         pauseConversation(); session = null
         link.setFocus(null)
         tools.selectSession("", null)
+        dev.bind("", "", "")
     }
 
     fun disconnect() {

@@ -27,8 +27,10 @@ import ca.mslab.forge.notify.AgentNotifications
 import ca.mslab.forge.push.PushEntry
 import ca.mslab.forge.push.PushLog
 import ca.mslab.forge.push.RelayClient
+import ca.mslab.forge.ui.theme.AuraShapes
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 import ca.mslab.forge.ui.theme.ForgeTheme
+import ca.mslab.forge.ui.theme.VeiledPanel
 import kotlinx.coroutines.launch
 import org.unifiedpush.android.connector.UnifiedPush
 
@@ -183,8 +185,12 @@ private fun DeliveryRow(entry: PushEntry) {
 
 @Composable
 internal fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    VeiledPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = AuraShapes.panel,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
 }
 

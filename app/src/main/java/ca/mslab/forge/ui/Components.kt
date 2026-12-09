@@ -1,22 +1,16 @@
 package ca.mslab.forge.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -25,8 +19,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ca.mslab.forge.ui.theme.AuraHairline
+import ca.mslab.forge.ui.theme.AuraShapes
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 import ca.mslab.forge.ui.theme.ForgeTheme
+import ca.mslab.forge.ui.theme.SubtlePulseDot
+import ca.mslab.forge.ui.theme.VeiledPanel
+import ca.mslab.forge.ui.theme.providerAccentColor
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -59,11 +58,20 @@ internal fun stateVisual(state: String?): StateVisual {
 
 @Composable
 internal fun StatusPill(visual: StateVisual, modifier: Modifier = Modifier) {
-    Surface(modifier, color = visual.container, contentColor = visual.color, shape = CircleShape) {
-        Row(Modifier.padding(start = 6.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (visual.active) PulseDot(visual.color, Modifier.padding(horizontal = 3.dp))
-            else Icon(visual.icon, null, Modifier.size(14.dp))
+    Surface(
+        modifier,
+        color = visual.container.copy(alpha = 0.88f),
+        contentColor = visual.color,
+        shape = AuraShapes.chip,
+        border = BorderStroke(0.75.dp, visual.color.copy(alpha = 0.32f)),
+    ) {
+        Row(
+            Modifier.padding(start = 7.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (visual.active) SubtlePulseDot(visual.color, size = 6.5.dp, active = true)
+            else Icon(visual.icon, null, Modifier.size(13.dp))
             Text(visual.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
@@ -72,48 +80,99 @@ internal fun StatusPill(visual: StateVisual, modifier: Modifier = Modifier) {
 /** A small dot that breathes while something is live. */
 @Composable
 internal fun PulseDot(color: Color, modifier: Modifier = Modifier, size: Dp = 8.dp, pulsing: Boolean = true) {
-    val alpha = if (pulsing) {
-        val transition = rememberInfiniteTransition(label = "pulse")
-        val value by transition.animateFloat(1f, 0.35f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "alpha")
-        value
-    } else 1f
-    Box(modifier.size(size).alpha(alpha).clip(CircleShape).background(color))
+    SubtlePulseDot(color = color, size = size, active = pulsing, modifier = modifier)
 }
 
 /** Resolves an agent profile id to its provider logo; installed by the app shell. */
 internal val LocalAgentIcon = androidx.compose.runtime.staticCompositionLocalOf<(String?) -> ImageVector?> { { null } }
 
-/** The provider's own logo (Claude, Codex…) in its own colors; a generic spark until it is known. */
+/** The provider's own logo (Claude, Codex, Gemini…) in its own colors; a generic spark until known. */
 @Composable
-internal fun AgentMark(profileId: String?, modifier: Modifier = Modifier, size: Dp = 16.dp,
-    fallbackTint: Color = MaterialTheme.colorScheme.primary) {
+internal fun AgentMark(
+    profileId: String?,
+    modifier: Modifier = Modifier,
+    size: Dp = 16.dp,
+    fallbackTint: Color = MaterialTheme.colorScheme.primary,
+) {
     val logo = LocalAgentIcon.current(profileId)
     if (logo != null) androidx.compose.foundation.Image(logo, null, modifier.size(size))
     else Icon(Icons.Rounded.AutoAwesome, null, modifier.size(size), tint = fallbackTint)
 }
 
-/** Icon + text metadata, e.g. agent or executor name. */
+/** Architectural chamfered badge framing a provider icon with subtle provider-tinted aura border. */
 @Composable
-internal fun MetaItem(icon: ImageVector, text: String, modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.onSurfaceVariant, mono: Boolean = false) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(icon, null, Modifier.size(14.dp), tint = color)
-        Text(text, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            fontFamily = if (mono) ForgeCodeFont else null)
+internal fun AgentBadge(
+    profileId: String?,
+    agentName: String? = null,
+    modifier: Modifier = Modifier,
+    size: Dp = 28.dp,
+) {
+    val dark = ForgeTheme.isDark
+    val tint = providerAccentColor(agentName ?: profileId, dark) ?: MaterialTheme.colorScheme.primary
+    Box(
+        modifier
+            .size(size)
+            .clip(AuraShapes.chip)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f))
+            .border(0.75.dp, tint.copy(alpha = 0.40f), AuraShapes.chip),
+        contentAlignment = Alignment.Center,
+    ) {
+        AgentMark(profileId, size = size * 0.58f, fallbackTint = tint)
     }
 }
 
-/** Rounded tag used for repositories, branches and counts. */
+/** Icon + text metadata, e.g. agent or executor name. */
 @Composable
-internal fun Tag(text: String, icon: ImageVector? = null, modifier: Modifier = Modifier,
-    container: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    content: Color = MaterialTheme.colorScheme.onSurfaceVariant, mono: Boolean = false) {
-    Surface(modifier, color = container, contentColor = content, shape = MaterialTheme.shapes.extraSmall) {
-        Row(Modifier.padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (icon != null) Icon(icon, null, Modifier.size(13.dp))
-            Text(text, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                fontFamily = if (mono) ForgeCodeFont else null)
+internal fun MetaItem(
+    icon: ImageVector,
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    mono: Boolean = false,
+) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(icon, null, Modifier.size(14.dp), tint = color)
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            fontFamily = if (mono) ForgeCodeFont else null,
+        )
+    }
+}
+
+/** Chamfered architectural tag used for repositories, branches, and counts. */
+@Composable
+internal fun Tag(
+    text: String,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+    container: Color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+    content: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    mono: Boolean = false,
+) {
+    Surface(
+        modifier,
+        color = container,
+        contentColor = content,
+        shape = AuraShapes.chip,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (icon != null) Icon(icon, null, Modifier.size(12.dp))
+            Text(
+                text,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontFamily = if (mono) ForgeCodeFont else null,
+            )
         }
     }
 }
@@ -130,69 +189,141 @@ internal fun DiffStat(additions: Int, deletions: Int, modifier: Modifier = Modif
 
 @Composable
 internal fun ForgeTopBar(
-    title: String, subtitle: (@Composable () -> Unit)? = null, onBack: (() -> Unit)? = null,
+    title: String,
+    subtitle: (@Composable () -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = if (onBack == null) 20.dp else 4.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            subtitle?.invoke()
+    Column(Modifier.fillMaxWidth().background(ForgeTheme.chrome.copy(alpha = 0.90f))) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = if (onBack == null) 18.dp else 4.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                subtitle?.invoke()
+            }
+            actions()
         }
-        actions()
+        AuraHairline()
     }
 }
 
 @Composable
 internal fun SectionLabel(text: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
-    Row(modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text.uppercase(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+    Row(modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
         trailing?.invoke()
     }
 }
 
 @Composable
-internal fun EmptyState(icon: ImageVector, title: String, message: String, modifier: Modifier = Modifier,
-    action: (@Composable () -> Unit)? = null) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            shape = CircleShape) { Icon(icon, null, Modifier.padding(16.dp).size(32.dp)) }
+internal fun EmptyState(
+    icon: ImageVector,
+    title: String,
+    message: String,
+    modifier: Modifier = Modifier,
+    action: (@Composable () -> Unit)? = null,
+) {
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        VeiledPanel(
+            shape = AuraShapes.panel,
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+        ) {
+            Icon(icon, null, Modifier.padding(16.dp).size(30.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
         Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-        Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center)
+        Text(
+            message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
         action?.invoke()
     }
 }
 
 @Composable
 internal fun ErrorNotice(message: String, modifier: Modifier = Modifier) {
-    Notice(message, Icons.Rounded.ErrorOutline, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, modifier)
+    Notice(
+        message,
+        Icons.Rounded.ErrorOutline,
+        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f),
+        MaterialTheme.colorScheme.onErrorContainer,
+        MaterialTheme.colorScheme.error,
+        modifier,
+    )
 }
 
 @Composable
 internal fun InfoNotice(message: String, modifier: Modifier = Modifier, icon: ImageVector = Icons.Rounded.Info) {
-    Notice(message, icon, MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant, modifier)
+    Notice(
+        message,
+        icon,
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+        MaterialTheme.colorScheme.onSurfaceVariant,
+        MaterialTheme.colorScheme.primary,
+        modifier,
+    )
 }
 
 @Composable
-private fun Notice(message: String, icon: ImageVector, container: Color, content: Color, modifier: Modifier) {
-    Surface(modifier.fillMaxWidth(), color = container, contentColor = content, shape = MaterialTheme.shapes.small) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(icon, null, Modifier.size(18.dp))
-            Text(message, style = MaterialTheme.typography.bodyMedium)
+private fun Notice(
+    message: String,
+    icon: ImageVector,
+    container: Color,
+    content: Color,
+    accent: Color,
+    modifier: Modifier,
+) {
+    VeiledPanel(
+        modifier = modifier.fillMaxWidth(),
+        shape = AuraShapes.panel,
+        containerColor = container,
+        borderColor = accent.copy(alpha = 0.32f),
+        leftAccent = accent,
+    ) {
+        Row(
+            Modifier.padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = accent)
+            Text(message, style = MaterialTheme.typography.bodyMedium, color = content)
         }
     }
 }
 
-/** Circular icon badge used as an avatar for agents, files and settings rows. */
+/** Chamfered icon tile used as an avatar for agents, files, and settings rows. */
 @Composable
-internal fun IconBadge(icon: ImageVector, modifier: Modifier = Modifier, size: Dp = 36.dp,
-    container: Color = MaterialTheme.colorScheme.primaryContainer, content: Color = MaterialTheme.colorScheme.onPrimaryContainer) {
-    Box(modifier.size(size).clip(CircleShape).background(container), contentAlignment = Alignment.Center) {
-        Icon(icon, null, Modifier.size(size * 0.55f), tint = content)
+internal fun IconBadge(
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
+    container: Color = MaterialTheme.colorScheme.primaryContainer,
+    content: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+) {
+    Box(
+        modifier
+            .size(size)
+            .clip(AuraShapes.chip)
+            .background(container)
+            .border(0.75.dp, content.copy(alpha = 0.22f), AuraShapes.chip),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, Modifier.size(size * 0.52f), tint = content)
     }
 }
 

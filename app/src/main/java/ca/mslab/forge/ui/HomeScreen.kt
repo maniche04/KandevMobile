@@ -34,8 +34,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ca.mslab.forge.data.TaskSummary
 import ca.mslab.forge.data.db.RuntimeRow
 import ca.mslab.forge.data.sync.LinkState
+import ca.mslab.forge.ui.theme.AuraHairline
+import ca.mslab.forge.ui.theme.AuraShapes
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 import ca.mslab.forge.ui.theme.ForgeTheme
+import ca.mslab.forge.ui.theme.VeiledPanel
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -55,11 +58,15 @@ internal fun TaskListScreen(model: ConnectionViewModel, listState: LazyListState
         HomeHeader(model, onWorkspace = { switcher = true },
             onSearch = { searching = !searching; if (!searching) query = "" }, onSettings = onSettings)
         AnimatedVisibility(searching) {
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                 placeholder = { Text("Title, ID, agent or repository") }, singleLine = true,
                 leadingIcon = { Icon(Icons.Rounded.Search, null) },
                 trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear search") } },
-                shape = CircleShape, textStyle = MaterialTheme.typography.bodyMedium)
+                shape = AuraShapes.panel, textStyle = MaterialTheme.typography.bodyMedium,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),
+                ))
         }
         model.error?.let { ErrorNotice(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
         UsageStrip(model)
@@ -100,6 +107,7 @@ internal fun TaskListScreen(model: ConnectionViewModel, listState: LazyListState
         }
         ExtendedFloatingActionButton(onClick = { model.clearCreateError(); model.loadLaunchOptions(); composing = true },
             icon = { Icon(Icons.Rounded.Add, null) }, text = { Text("New task") },
+            shape = AuraShapes.action,
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp),
             containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
         }
@@ -111,28 +119,31 @@ internal fun TaskListScreen(model: ConnectionViewModel, listState: LazyListState
 
 @Composable
 private fun HomeHeader(model: ConnectionViewModel, onWorkspace: () -> Unit, onSearch: () -> Unit, onSettings: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).clip(MaterialTheme.shapes.small).clickable(onClick = onWorkspace).padding(horizontal = 8.dp, vertical = 6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(model.workspace?.name ?: "Choose a workspace", style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Icon(Icons.Rounded.UnfoldMore, "Switch workspace", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.fillMaxWidth().background(ForgeTheme.chrome.copy(alpha = 0.88f))) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).clip(AuraShapes.chip).clickable(onClick = onWorkspace).padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(model.workspace?.name ?: "Choose a workspace", style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Icon(Icons.Rounded.UnfoldMore, "Switch workspace", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                ConnectionLine(model)
             }
-            ConnectionLine(model)
-        }
-        Box {
-            var views by remember { mutableStateOf(false) }
-            IconButton(onClick = { views = true }) { Icon(model.homeView.icon, "View: ${model.homeView.label}") }
-            DropdownMenu(views, { views = false }) {
-                HomeView.entries.forEach { view ->
-                    DropdownMenuItem(text = { Text(view.label) }, leadingIcon = { Icon(view.icon, null) },
-                        trailingIcon = { if (view == model.homeView) Icon(Icons.Rounded.Check, "Current", tint = MaterialTheme.colorScheme.primary) },
-                        onClick = { views = false; model.chooseHomeView(view) })
+            Box {
+                var views by remember { mutableStateOf(false) }
+                IconButton(onClick = { views = true }) { Icon(model.homeView.icon, "View: ${model.homeView.label}") }
+                DropdownMenu(views, { views = false }) {
+                    HomeView.entries.forEach { view ->
+                        DropdownMenuItem(text = { Text(view.label) }, leadingIcon = { Icon(view.icon, null) },
+                            trailingIcon = { if (view == model.homeView) Icon(Icons.Rounded.Check, "Current", tint = MaterialTheme.colorScheme.primary) },
+                            onClick = { views = false; model.chooseHomeView(view) })
+                    }
                 }
             }
+            IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, "Search tasks") }
+            IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "Settings") }
         }
-        IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, "Search tasks") }
-        IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "Settings") }
+        AuraHairline()
     }
 }
 
@@ -163,21 +174,24 @@ internal fun ConnectionLine(model: ConnectionViewModel) {
 @Composable
 private fun SectionHeader(section: HomeSection, collapsed: Boolean, onToggle: () -> Unit) {
     val status = ForgeTheme.status
-    Surface(color = MaterialTheme.colorScheme.background) {
-        Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (section.attention) Icon(Icons.Rounded.BackHand, null, Modifier.size(14.dp), tint = status.warning)
-            else Box(Modifier.size(8.dp).clip(CircleShape).background(stepColor(section.color) ?: MaterialTheme.colorScheme.outline))
-            Text(section.title.uppercase(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                color = if (section.attention) status.warning else MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 0.6.sp)
-            Text("${section.tasks.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
-            section.subtitle?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+    Surface(color = ForgeTheme.chrome.copy(alpha = 0.88f)) {
+        Column {
+            Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (section.attention) Icon(Icons.Rounded.BackHand, null, Modifier.size(14.dp), tint = status.warning)
+                else Box(Modifier.size(8.dp).clip(AuraShapes.chip).background(stepColor(section.color) ?: MaterialTheme.colorScheme.outline))
+                Text(section.title.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                    color = if (section.attention) status.warning else MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 0.8.sp)
+                Tag("${section.tasks.size}", mono = true)
+                section.subtitle?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                }
+                Spacer(Modifier.weight(1f))
+                Icon(if (collapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess, if (collapsed) "Expand" else "Collapse",
+                    Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
             }
-            Spacer(Modifier.weight(1f))
-            Icon(if (collapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess, if (collapsed) "Expand" else "Collapse",
-                Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
+            AuraHairline()
         }
     }
 }
@@ -211,28 +225,64 @@ internal fun TaskRowItem(task: TaskSummary, depth: Int, repository: String?, bra
         AgentStatus.Error, AgentStatus.Failed -> task.summary?.activeError?.preview?.takeIf { it.isNotBlank() }
         else -> null
     }
-    Row(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongPress, onLongClickLabel = "Move or archive task")
-        .padding(start = 16.dp + (depth * 18).dp, end = 14.dp, top = 9.dp, bottom = 9.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.padding(top = 2.dp).size(18.dp), contentAlignment = Alignment.Center) { StatusGlyph(status, look) }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (depth > 0) Text("↳", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                Text(task.title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), fontWeight = FontWeight.SemiBold,
-                    color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text(relativeTime(task.lastActivityAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-            }
-            Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, inlineContent = agentInline(task.agentProfileId))
-            if (detail != null) Text(detail, style = MaterialTheme.typography.labelMedium, color = look.color,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = if (status.working) ForgeCodeFont else null)
-            if (status == AgentStatus.Finished && onMoveToDone != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Agent finished; the card wasn't moved.", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                TextButton(onClick = onMoveToDone, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) {
-                    Icon(Icons.Rounded.TaskAlt, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp))
-                    Text("Move to Done", style = MaterialTheme.typography.labelLarge)
+    val vPad = ForgeTheme.density.rowVerticalPadding
+    val urgent = task.needsYou()
+    Box(Modifier.fillMaxWidth().padding(start = 10.dp + (depth * 14).dp, end = 10.dp, top = 3.dp, bottom = 3.dp)) {
+        VeiledPanel(
+            modifier = Modifier.fillMaxWidth(),
+            shape = AuraShapes.panel,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (done) 0.62f else 0.84f),
+            borderColor = if (urgent) ForgeTheme.status.warning.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
+            leftAccent = when {
+                urgent -> ForgeTheme.status.warning
+                status.working -> ForgeTheme.status.info
+                else -> null
+            },
+        ) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .combinedClickable(onClick = onClick, onLongClick = onLongPress, onLongClickLabel = "Move or archive task")
+                    .padding(start = 12.dp, end = 12.dp, top = vPad, bottom = vPad),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Box(Modifier.padding(top = 1.dp), contentAlignment = Alignment.Center) {
+                    if (!task.agentProfileId.isNullOrBlank()) {
+                        Box {
+                            AgentBadge(task.agentProfileId, task.agentName, size = 30.dp)
+                            Box(
+                                Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp)
+                                    .size(11.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (status.working) PulseDot(look.color, size = 7.dp, pulsing = true)
+                                else Box(Modifier.size(7.dp).clip(CircleShape).background(look.color))
+                            }
+                        }
+                    } else {
+                        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { StatusGlyph(status, look) }
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (depth > 0) Text("↳", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                        Text(task.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                            color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(relativeTime(task.lastActivityAt), style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline)
+                    }
+                    Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, inlineContent = agentInline(task.agentProfileId))
+                    if (detail != null) Text(detail, style = MaterialTheme.typography.labelMedium, color = look.color,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = if (status.working) ForgeCodeFont else null)
+                    if (status == AgentStatus.Finished && onMoveToDone != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Agent finished; the card wasn't moved.", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        TextButton(onClick = onMoveToDone, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) {
+                            Icon(Icons.Rounded.TaskAlt, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp))
+                            Text("Move to Done", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                 }
             }
         }

@@ -143,9 +143,86 @@ class KandevApi(
         postJson("/api/v1/tasks/${segment(taskId)}/archive", buildJsonObject { })
     }
 
-    private suspend fun postJson(path: String, body: JsonObject): JsonElement {
-        val request = authenticated(path).header("Accept", "application/json")
+    /** Switches the active model on a session. Explicit user action; never retried automatically. */
+    suspend fun setSessionModel(sessionId: String, modelId: String) {
+        postJson("/api/v1/task-sessions/${segment(sessionId)}/set-model", buildJsonObject { put("model_id", modelId) })
+    }
+
+    /** Switches the active mode on a session. Explicit user action; never retried automatically. */
+    suspend fun setSessionMode(sessionId: String, modeId: String) {
+        postJson("/api/v1/task-sessions/${segment(sessionId)}/set-mode", buildJsonObject { put("mode_id", modeId) })
+    }
+
+    /** Updates a provider config option (e.g. reasoning effort) on a session. Explicit user action. */
+    suspend fun setSessionConfigOption(sessionId: String, configId: String, value: String) {
+        postJson("/api/v1/task-sessions/${segment(sessionId)}/set-config-option", buildJsonObject {
+            put("config_id", configId); put("value", value)
+        })
+    }
+
+    /** Token & cost totals for a task or one specific session. */
+    suspend fun taskUsage(taskId: String, sessionId: String? = null): TaskUsageTotals {
+        val base = "/api/v1/tasks/${segment(taskId)}"
+        val path = if (sessionId.isNullOrBlank()) "$base/usage" else "$base/sessions/${segment(sessionId)}/usage"
+        return decode(path)
+    }
+
+    /** Linked GitHub PRs for a task. */
+    suspend fun listTaskPRs(taskId: String): List<TaskPR> =
+        decode<TaskPRsResponse>("/api/v1/github/task-prs", mapOf("task_ids" to taskId)).taskPrs[taskId].orEmpty()
+
+    /** Live GitHub PR status (checks summary, review state, mergeable state). */
+    suspend fun prStatus(workspaceId: String, owner: String, repo: String, number: Int): GitHubPRStatus =
+        decode("/api/v1/github/prs/${segment(owner)}/${segment(repo)}/$number/status", mapOf("workspace_id" to workspaceId))
+
+    /** Detailed PR feedback: individual check runs, reviews, and comments. */
+    suspend fun prFeedback(workspaceId: String, owner: String, repo: String, number: Int): PRFeedback =
+        decode("/api/v1/github/prs/${segment(owner)}/${segment(repo)}/$number", mapOf("workspace_id" to workspaceId))
+
+    /** Repository-allowed merge methods (merge/squash/rebase). */
+    suspend fun repoMergeMethods(workspaceId: String, owner: String, repo: String): RepoMergeMethods =
+        decode("/api/v1/github/repos/${segment(owner)}/${segment(repo)}/merge-methods", mapOf("workspace_id" to workspaceId))
+
+    /** Submits a GitHub PR review (APPROVE, COMMENT, REQUEST_CHANGES). Explicit user action; never retried. */
+    suspend fun submitPRReview(workspaceId: String, owner: String, repo: String, number: Int, event: String, body: String) {
+        postJson(
+            "/api/v1/github/prs/${segment(owner)}/${segment(repo)}/$number/reviews",
+            buildJsonObject { put("event", event); put("body", body) },
+            mapOf("workspace_id" to workspaceId),
+        )
+    }
+
+    /** Merges a GitHub PR via merge/squash/rebase. Explicit user action; never retried. */
+    suspend fun mergePR(workspaceId: String, owner: String, repo: String, number: Int, mergeMethod: String): String {
+        val result = putJson(
+            "/api/v1/github/prs/${segment(owner)}/${segment(repo)}/$number/merge",
+            buildJsonObject { put("merge_method", mergeMethod) },
+            mapOf("workspace_id" to workspaceId),
+        )
+        return (result as? JsonObject)?.get("status")?.jsonPrimitive?.contentOrNull ?: "merged"
+    }
+
+    private suspend fun postJson(path: String, body: JsonObject, query: Map<String, String> = emptyMap()): JsonElement {
+        val url = baseUrl.newBuilder().encodedPath(path).apply {
+            query.forEach { (k, v) -> addQueryParameter(k, v) }
+        }.build()
+        val request = Request.Builder().url(url).header("Accept", "application/json")
+            .apply { if (token.isNotBlank()) header("Authorization", "Bearer ${token.trim()}") }
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        val response = exchange(request, client.newBuilder().retryOnConnectionFailure(false).build())
+        if (response.code !in 200..299) throw KandevApiException(
+            runCatching { json.parseToJsonElement(response.body).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
+                ?: httpError(response.code))
+        return if (response.body.isBlank()) JsonObject(emptyMap()) else json.parseToJsonElement(response.body)
+    }
+
+    private suspend fun putJson(path: String, body: JsonObject, query: Map<String, String> = emptyMap()): JsonElement {
+        val url = baseUrl.newBuilder().encodedPath(path).apply {
+            query.forEach { (k, v) -> addQueryParameter(k, v) }
+        }.build()
+        val request = Request.Builder().url(url).header("Accept", "application/json")
+            .apply { if (token.isNotBlank()) header("Authorization", "Bearer ${token.trim()}") }
+            .put(body.toString().toRequestBody("application/json".toMediaType())).build()
         val response = exchange(request, client.newBuilder().retryOnConnectionFailure(false).build())
         if (response.code !in 200..299) throw KandevApiException(
             runCatching { json.parseToJsonElement(response.body).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()

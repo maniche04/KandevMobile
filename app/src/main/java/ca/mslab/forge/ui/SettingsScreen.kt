@@ -1,5 +1,6 @@
 package ca.mslab.forge.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -8,6 +9,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -19,13 +21,21 @@ import ca.mslab.forge.BuildConfig
 import ca.mslab.forge.data.ConnectionSnapshot
 import ca.mslab.forge.data.TARGET_KANDEV_VERSION
 import ca.mslab.forge.data.sync.LinkState
+import ca.mslab.forge.ui.theme.AuraShapes
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 import ca.mslab.forge.ui.theme.ForgeTheme
+import ca.mslab.forge.ui.theme.VeiledPanel
 
 /** Connection, workspace selection, notifications and the device profile. */
 @Composable
 internal fun SettingsScreen(model: ConnectionViewModel, onClose: () -> Unit) {
     val snapshot = model.snapshot ?: return
+    var appearanceOpen by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = appearanceOpen) { appearanceOpen = false }
+    if (appearanceOpen) {
+        AppearanceSettingsScreen(onBack = { appearanceOpen = false })
+        return
+    }
     var confirmDisconnect by remember { mutableStateOf(false) }
     val remote = rememberConnectionImport { enrollment -> model.connectRemote(enrollment); onClose() }
     val profile by model.hub.profile.collectAsStateWithLifecycle()
@@ -57,7 +67,7 @@ internal fun SettingsScreen(model: ConnectionViewModel, onClose: () -> Unit) {
                 }
             }
             item { SectionLabel("Appearance") }
-            item { AppearanceSettings() }
+            item { AppearanceSummaryRow(onOpen = { appearanceOpen = true }) }
             item { SectionLabel("Notifications") }
             item { NotificationSettings() }
             item { SectionLabel("Alerts when away") }
@@ -108,7 +118,12 @@ private fun ConnectionHeader(model: ConnectionViewModel, snapshot: ConnectionSna
         LinkState.Offline -> LinkLook("Offline", Icons.Rounded.CloudOff, status.warning, status.warningContainer)
     }
     val address = (if (link == LinkState.Live) model.routeAddress else model.serverUrl).removeSuffix("/")
-    Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.large) {
+    VeiledPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = AuraShapes.panel,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
+        leftAccent = color,
+    ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 IconBadge(icon, size = 48.dp, container = container, content = color)
@@ -123,7 +138,7 @@ private fun ConnectionHeader(model: ConnectionViewModel, snapshot: ConnectionSna
                 if (link == LinkState.Offline) FilledTonalButton(onClick = model::networkAvailable,
                     contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Retry") }
             }
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f), shape = AuraShapes.chip) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.Link, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

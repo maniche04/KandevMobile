@@ -27,6 +27,15 @@ class MainActivity : ComponentActivity() {
         val appearance = Appearance.get(this)
         setContent {
             val mode by appearance.mode.collectAsStateWithLifecycle()
+            val palette by appearance.palette.collectAsStateWithLifecycle()
+            val backdrop by appearance.backdrop.collectAsStateWithLifecycle()
+            val spectrumRim by appearance.spectrumRim.collectAsStateWithLifecycle()
+            val bodyFace by appearance.bodyFace.collectAsStateWithLifecycle()
+            val serifReplies by appearance.serifReplies.collectAsStateWithLifecycle()
+            val textSize by appearance.textSize.collectAsStateWithLifecycle()
+            val replySize by appearance.replySize.collectAsStateWithLifecycle()
+            val density by appearance.density.collectAsStateWithLifecycle()
+            val readingLayout by appearance.readingLayout.collectAsStateWithLifecycle()
             val dark = when (mode) { ThemeMode.System -> isSystemInDarkTheme(); ThemeMode.Light -> false; ThemeMode.Dark -> true }
             // The default edge-to-edge style follows the system, so an app-level override needs its own bar icons.
             DisposableEffect(dark) {
@@ -35,7 +44,18 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
                 onDispose { }
             }
-            ForgeTheme(darkTheme = dark) { ForgeApp() }
+            ForgeTheme(
+                darkTheme = dark,
+                palette = palette,
+                backdrop = backdrop,
+                spectrumRim = spectrumRim,
+                bodyFace = bodyFace,
+                serifReplies = serifReplies,
+                textSize = textSize,
+                replySize = replySize,
+                density = density,
+                readingLayout = readingLayout,
+            ) { ForgeApp() }
         }
     }
 

@@ -70,8 +70,16 @@ import ca.mslab.forge.data.isToolMessage
 import ca.mslab.forge.data.outgoingAnchor
 import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
+import ca.mslab.forge.data.formatTokenCount
+import ca.mslab.forge.data.parseRichOutputMessage
+import ca.mslab.forge.data.parseWalkthroughToolMessage
+import ca.mslab.forge.ui.theme.AuraHairline
+import ca.mslab.forge.ui.theme.AuraShapes
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 import ca.mslab.forge.ui.theme.ForgeTheme
+import ca.mslab.forge.ui.theme.PrismaticSpectrumEdge
+import ca.mslab.forge.ui.theme.VeiledPanel
+import ca.mslab.forge.ui.theme.providerAccentColor
 import java.time.Instant
 
 /** Chat scroll position and expanded groups; held above the tabs so a trip to Files keeps your place. */
@@ -90,9 +98,22 @@ internal fun TaskConversationScreen(model: ConnectionViewModel) {
     BackHandler(enabled = session != null && tools.tab != WorkspaceTab.Chat) { tools.back() }
     val chat = remember(session?.id) { ChatViewState() }
     val pending = settledPending(model)
+    var sessionControlsOpen by rememberSaveable { mutableStateOf(false) }
+    var walkthroughOpen by rememberSaveable { mutableStateOf(false) }
+    var jumpToMessageId by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize()) {
-        TaskTopBar(model)
-        SessionStrip(model)
+        TaskTopBar(
+            model = model,
+            onSearch = { model.dev.toggleSearch() },
+            onSessionControls = { sessionControlsOpen = true },
+            onWalkthrough = { walkthroughOpen = true },
+        )
+        SessionStrip(model, onOpenControls = { sessionControlsOpen = true })
+        InSessionSearchBar(model) { hitId ->
+            model.dev.closeSearch()
+            if (tools.tab != WorkspaceTab.Chat) tools.selectTab(WorkspaceTab.Chat)
+            jumpToMessageId = hitId
+        }
         // Cached sessions paint at once; only show progress when there is nothing to show yet.
         if (model.busy && model.sessions.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
         model.error?.let { ErrorNotice(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
@@ -102,13 +123,22 @@ internal fun TaskConversationScreen(model: ConnectionViewModel) {
             if (session == null) {
                 if (!model.busy) EmptyState(Icons.Rounded.Forum, "No session yet",
                     "Start a session for this task in Kandev, then reload.") {
-                    FilledTonalButton(onClick = { model.task?.let(model::openTask) }) {
+                    FilledTonalButton(onClick = { model.task?.let(model::openTask) }, shape = AuraShapes.action) {
                         Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Reload sessions")
                     }
                 }
             } else if (tools.tab == WorkspaceTab.Chat) {
-                ReadingColumn { ConversationContent(model, chat, composer = pending == null) }
-            } else WorkspacePanel(tools)
+                ReadingColumn {
+                    ConversationContent(
+                        model = model,
+                        chat = chat,
+                        composer = pending == null,
+                        jumpToMessageId = jumpToMessageId,
+                        onJumpHandled = { jumpToMessageId = null },
+                        onOpenWalkthrough = { walkthroughOpen = true },
+                    )
+                }
+            } else WorkspacePanel(tools, connection = model, onOpenWalkthrough = { walkthroughOpen = true })
         }
         // The agent is waiting on you: the request takes the composer's place, on every tab.
         var shown by remember { mutableStateOf(pending) }
@@ -119,32 +149,42 @@ internal fun TaskConversationScreen(model: ConnectionViewModel) {
     }
     InputResponseSheet(model)
     AttachmentPreviewSheet(model)
+    if (sessionControlsOpen && session != null) SessionSettingsSheet(model) { sessionControlsOpen = false }
+    if (walkthroughOpen) WalkthroughSheet(model, onOpenFile = model::openFileFromChat) { walkthroughOpen = false }
 }
 
 /** On wide screens the conversation keeps a readable line length, centred; on phones it is simply full width. */
 @Composable
 internal fun ReadingColumn(modifier: Modifier = Modifier.fillMaxSize(), content: @Composable () -> Unit) {
+    val maxMeasure = if (ForgeTheme.readingLayout) 680.dp else 880.dp
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-        Box(Modifier.widthIn(max = 880.dp)) { content() }
+        Box(Modifier.widthIn(max = maxMeasure)) { content() }
     }
 }
 
-/** Compact bottom tabs; Changes carries the number of changed files. */
+/** Compact bottom tabs; Changes carries changed files + open review findings count. */
 @Composable
 private fun TaskTabs(model: ConnectionViewModel) {
     val tools = model.tools
     val changed = model.task?.summary?.git?.changedFiles ?: 0
-    Surface(color = MaterialTheme.colorScheme.surface) {
+    val openFindings = model.dev.review?.findings?.count { it.status == "open" } ?: 0
+    val changesBadge = changed + openFindings
+    Surface(color = ForgeTheme.chrome.copy(alpha = 0.94f)) {
         Column {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            AuraHairline()
             Row(Modifier.fillMaxWidth().navigationBarsPadding().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                 WorkspaceTab.entries.forEach { tab ->
                     val selected = tools.tab == tab
                     val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     Column(Modifier.weight(1f).fillMaxHeight().clickable(enabled = !tools.fileSaving) { tools.selectTab(tab) },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        BadgedBox(badge = { if (tab == WorkspaceTab.Changes && changed > 0) Badge { Text(compactCount(changed)) } }) {
-                            Icon(tabIcon(tab, selected), null, Modifier.size(22.dp), tint = color)
+                        Box(
+                            Modifier.height(2.5.dp).width(if (selected) 24.dp else 0.dp)
+                                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        BadgedBox(badge = { if (tab == WorkspaceTab.Changes && changesBadge > 0) Badge { Text(compactCount(changesBadge)) } }) {
+                            Icon(tabIcon(tab, selected), null, Modifier.size(21.dp), tint = color)
                         }
                         Text(tab.title, style = MaterialTheme.typography.labelSmall, color = color,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
@@ -164,7 +204,12 @@ private fun tabIcon(tab: WorkspaceTab, selected: Boolean): ImageVector = when (t
 }
 
 @Composable
-private fun TaskTopBar(model: ConnectionViewModel) {
+private fun TaskTopBar(
+    model: ConnectionViewModel,
+    onSearch: () -> Unit,
+    onSessionControls: () -> Unit,
+    onWalkthrough: () -> Unit,
+) {
     var switcher by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var moveSheet by remember { mutableStateOf(false) }
@@ -177,55 +222,76 @@ private fun TaskTopBar(model: ConnectionViewModel) {
     val repoName = repository?.let { model.repositories[it.repositoryId]?.name }
     val branch = model.session?.baseBranch?.takeIf { it.isNotBlank() } ?: repository?.baseBranch
     val git = task?.summary?.git
-    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = model::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-        Column(Modifier.weight(1f).clip(MaterialTheme.shapes.small).clickable { switcher = true }.padding(horizontal = 4.dp, vertical = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(task?.title.orEmpty(), style = MaterialTheme.typography.titleSmall, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Icon(Icons.Rounded.ExpandMore, "Switch task", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val meta = listOfNotNull(repoName, branch?.let { "⎇ $it" }).joinToString(" · ")
-                if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false), fontFamily = ForgeCodeFont)
-                if (git != null && (git.additions > 0 || git.deletions > 0)) DiffStat(git.additions, git.deletions)
-            }
-        }
-        Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Reconnect") }, leadingIcon = { Icon(Icons.Rounded.Sync, null) },
-                    enabled = !model.sending, onClick = { menu = false; model.retryConversation() })
-                DropdownMenuItem(text = { Text("Refresh session state") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
-                    enabled = model.live && !model.sessionActions.busy, onClick = { menu = false; model.sessionActions.refreshState() })
-                // Ending the agent process is deliberate, so it lives here; Stop by the composer only interrupts the turn.
-                if (model.sessionActions.offers(SessionAction.End)) DropdownMenuItem(text = { Text("End agent session") },
-                    leadingIcon = { Icon(Icons.Rounded.StopCircle, null) }, enabled = model.sessionActions.enabled,
-                    onClick = { menu = false; endConfirm = true })
-                model.session?.takeIf { it.state !in setOf("RUNNING", "STARTING") && model.sessions.size > 1 }?.let { selected ->
-                    DropdownMenuItem(text = { Text("Delete this session") }, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) },
-                        enabled = model.live && !model.housekeepingBusy, onClick = { menu = false; deleteConfirm = selected })
+    Column(Modifier.fillMaxWidth().background(ForgeTheme.chrome.copy(alpha = 0.90f))) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = model::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+            Column(Modifier.weight(1f).clip(AuraShapes.chip).clickable { switcher = true }.padding(horizontal = 4.dp, vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(task?.title.orEmpty(), style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Icon(Icons.Rounded.ExpandMore, "Switch task", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (task != null) {
-                    DropdownMenuItem(text = { Text("Open in browser") }, leadingIcon = { Icon(Icons.Rounded.OpenInBrowser, null) },
-                        onClick = {
-                            menu = false
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(model.serverUrl.trimEnd('/') + "/t/" + task.id))) }
-                        })
-                    DropdownMenuItem(text = { Text("Move to…") }, leadingIcon = { Icon(Icons.Rounded.MoveDown, null) },
-                        enabled = model.steps.any { it.workflowId == task.workflowId },
-                        onClick = { menu = false; moveSheet = true })
-                    DropdownMenuItem(text = { Text("Copy task ID") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
-                        onClick = {
-                            menu = false
-                            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Task ID", task.id))
-                        })
-                    DropdownMenuItem(text = { Text("Archive task") }, leadingIcon = { Icon(Icons.Rounded.Archive, null) },
-                        enabled = !model.housekeepingBusy, onClick = { menu = false; archiveConfirm = true })
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val meta = listOfNotNull(repoName, branch?.let { "⎇ $it" }).joinToString(" · ")
+                    if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false), fontFamily = ForgeCodeFont)
+                    if (git != null && (git.additions > 0 || git.deletions > 0)) DiffStat(git.additions, git.deletions)
                 }
             }
+            if (model.dev.walkthrough != null) {
+                IconButton(onClick = onWalkthrough) {
+                    Icon(Icons.Rounded.Route, "Code walkthrough", tint = ForgeTheme.status.info)
+                }
+            }
+            if (model.session != null) {
+                IconButton(onClick = onSearch) {
+                    Icon(Icons.Rounded.Search, "Search messages",
+                        tint = if (model.dev.searchOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                }
+            }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (model.session != null) {
+                        DropdownMenuItem(text = { Text("Model, mode & usage") }, leadingIcon = { Icon(Icons.Rounded.Tune, null) },
+                            onClick = { menu = false; onSessionControls() })
+                    }
+                    DropdownMenuItem(text = { Text("Code walkthrough") }, leadingIcon = { Icon(Icons.Rounded.Route, null) },
+                        onClick = { menu = false; onWalkthrough() })
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Text("Reconnect") }, leadingIcon = { Icon(Icons.Rounded.Sync, null) },
+                        enabled = !model.sending, onClick = { menu = false; model.retryConversation() })
+                    DropdownMenuItem(text = { Text("Refresh session state") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
+                        enabled = model.live && !model.sessionActions.busy, onClick = { menu = false; model.sessionActions.refreshState() })
+                    // Ending the agent process is deliberate, so it lives here; Stop by the composer only interrupts the turn.
+                    if (model.sessionActions.offers(SessionAction.End)) DropdownMenuItem(text = { Text("End agent session") },
+                        leadingIcon = { Icon(Icons.Rounded.StopCircle, null) }, enabled = model.sessionActions.enabled,
+                        onClick = { menu = false; endConfirm = true })
+                    model.session?.takeIf { it.state !in setOf("RUNNING", "STARTING") && model.sessions.size > 1 }?.let { selected ->
+                        DropdownMenuItem(text = { Text("Delete this session") }, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) },
+                            enabled = model.live && !model.housekeepingBusy, onClick = { menu = false; deleteConfirm = selected })
+                    }
+                    if (task != null) {
+                        DropdownMenuItem(text = { Text("Open in browser") }, leadingIcon = { Icon(Icons.Rounded.OpenInBrowser, null) },
+                            onClick = {
+                                menu = false
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(model.serverUrl.trimEnd('/') + "/t/" + task.id))) }
+                            })
+                        DropdownMenuItem(text = { Text("Move to…") }, leadingIcon = { Icon(Icons.Rounded.MoveDown, null) },
+                            enabled = model.steps.any { it.workflowId == task.workflowId },
+                            onClick = { menu = false; moveSheet = true })
+                        DropdownMenuItem(text = { Text("Copy task ID") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                            onClick = {
+                                menu = false
+                                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Task ID", task.id))
+                            })
+                        DropdownMenuItem(text = { Text("Archive task") }, leadingIcon = { Icon(Icons.Rounded.Archive, null) },
+                            enabled = !model.housekeepingBusy, onClick = { menu = false; archiveConfirm = true })
+                    }
+                }
+            }
         }
+        AuraHairline()
     }
     if (switcher) TaskSwitcherSheet(model) { switcher = false }
     if (moveSheet && task != null) MoveTaskSheet(model, task) { moveSheet = false }
@@ -291,9 +357,9 @@ private fun TaskSwitcherSheet(model: ConnectionViewModel, onDismiss: () -> Unit)
     }
 }
 
-/** One slim row: agent and session, live state, context use, and the lifecycle action. */
+/** One slim row: agent and session, live state, model/usage controls chip, context use, and Start. */
 @Composable
-private fun SessionStrip(model: ConnectionViewModel) {
+private fun SessionStrip(model: ConnectionViewModel, onOpenControls: () -> Unit) {
     val status = ForgeTheme.status
     val session = model.session
     val controller = model.sessionActions
@@ -314,79 +380,111 @@ private fun SessionStrip(model: ConnectionViewModel) {
         agent == AgentStatus.Background -> look.color to "Background work"
         else -> look.color to agent.label
     }
-    Row(Modifier.fillMaxWidth().height(40.dp).padding(start = 12.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box {
-            Row(Modifier.clip(MaterialTheme.shapes.small).clickable(enabled = !model.sending) { menu = true }
-                .padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                AgentMark(session?.agentProfileId?.ifBlank { null } ?: model.task?.agentProfileId)
-                Text(model.task?.agentName?.takeIf { it.isNotBlank() } ?: "Agent", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                if (model.sessions.size > 1) {
-                    val index = model.sessions.indexOfFirst { it.id == session?.id } + 1
-                    Text("$index/${model.sessions.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
+    Column(Modifier.fillMaxWidth().background(ForgeTheme.chrome.copy(alpha = 0.78f))) {
+        Row(Modifier.fillMaxWidth().height(42.dp).padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box {
+                Row(Modifier.clip(AuraShapes.chip).clickable(enabled = !model.sending) { menu = true }
+                    .padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AgentBadge(session?.agentProfileId?.ifBlank { null } ?: model.task?.agentProfileId, model.task?.agentName, size = 24.dp)
+                    Text(session?.name?.ifBlank { null } ?: model.task?.agentName?.takeIf { it.isNotBlank() } ?: "Agent",
+                        style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 112.dp))
+                    if (model.sessions.size > 1) {
+                        val index = model.sessions.indexOfFirst { it.id == session?.id } + 1
+                        Text("$index/${model.sessions.size}", style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline)
+                    }
+                    Icon(Icons.Rounded.ArrowDropDown, "Sessions", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
                 }
-                Icon(Icons.Rounded.ArrowDropDown, "Sessions", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                model.sessions.forEachIndexed { index, item ->
-                    val itemVisual = stateVisual(item.state)
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(item.name.ifBlank { "Session ${index + 1}" } + if (item.primary) " · primary" else "",
-                                    style = MaterialTheme.typography.bodyMedium)
-                                Text(listOf(itemVisual.label, relativeTime(item.updatedAt.ifBlank { item.startedAt })).filter { it.isNotBlank() }
-                                    .joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        },
-                        leadingIcon = {
-                            BadgedBox(badge = { Box(Modifier.size(7.dp).clip(CircleShape).background(itemVisual.color)) }) {
-                                AgentMark(item.agentProfileId.ifBlank { null } ?: model.task?.agentProfileId, size = 20.dp)
-                            }
-                        },
-                        trailingIcon = { if (session?.id == item.id) Icon(Icons.Rounded.Check, "Current", tint = MaterialTheme.colorScheme.primary) },
-                        onClick = { menu = false; if (session?.id != item.id) model.openSession(item) })
-                }
-                if (model.sessions.isNotEmpty()) HorizontalDivider()
-                DropdownMenuItem(text = { Text("New session") }, leadingIcon = { Icon(Icons.Rounded.Add, null) },
-                    enabled = model.live, onClick = { menu = false; model.clearCreateError(); model.loadLaunchOptions(); newSession = true })
-            }
-        }
-        if (newSession) NewSessionSheet(model) { newSession = false }
-        Row(Modifier.weight(1f).clip(MaterialTheme.shapes.small).clickable(enabled = stale && !model.sending) { model.retryConversation() },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Surface(color = dot.copy(alpha = 0.14f), contentColor = dot, shape = CircleShape) {
-                Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (stale || agent.working) PulseDot(dot, size = 7.dp)
-                    else Icon(look.icon, null, Modifier.size(13.dp))
-                    Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    model.sessions.forEachIndexed { index, item ->
+                        val itemVisual = stateVisual(item.state)
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(item.name.ifBlank { "Session ${index + 1}" } + if (item.primary) " · primary" else "",
+                                        style = MaterialTheme.typography.bodyMedium)
+                                    Text(listOf(itemVisual.label, relativeTime(item.updatedAt.ifBlank { item.startedAt })).filter { it.isNotBlank() }
+                                        .joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            },
+                            leadingIcon = {
+                                BadgedBox(badge = { Box(Modifier.size(7.dp).clip(CircleShape).background(itemVisual.color)) }) {
+                                    AgentMark(item.agentProfileId.ifBlank { null } ?: model.task?.agentProfileId, size = 20.dp)
+                                }
+                            },
+                            trailingIcon = { if (session?.id == item.id) Icon(Icons.Rounded.Check, "Current", tint = MaterialTheme.colorScheme.primary) },
+                            onClick = { menu = false; if (session?.id != item.id) model.openSession(item) })
+                    }
+                    if (model.sessions.isNotEmpty()) HorizontalDivider()
+                    DropdownMenuItem(text = { Text("New session") }, leadingIcon = { Icon(Icons.Rounded.Add, null) },
+                        enabled = model.live, onClick = { menu = false; model.clearCreateError(); model.loadLaunchOptions(); newSession = true })
                 }
             }
-        }
-        if (runtime != null && runtime.contextSize > 0) {
-            val used = (runtime.contextUsed * 100 / runtime.contextSize).toInt().coerceIn(0, 100)
-            Text("ctx $used%", style = MaterialTheme.typography.labelSmall, fontFamily = ForgeCodeFont,
-                color = if (used >= 85) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline)
-        }
-        // Stop sits in the working bar by the composer and Resume in the banner that replaces it; only Start lives here.
-        if (controller.offers(SessionAction.Start)) {
-            TextButton(onClick = { controller.perform(SessionAction.Start) }, contentPadding = PaddingValues(horizontal = 10.dp),
-                enabled = controller.enabled && !model.sending && !model.inputs.busy && !model.tools.fileSaving,
-                modifier = Modifier.height(34.dp)) {
-                if (controller.busy) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Start", style = MaterialTheme.typography.labelLarge)
+            if (newSession) NewSessionSheet(model) { newSession = false }
+            Row(Modifier.weight(1f).clip(AuraShapes.chip).clickable(enabled = stale && !model.sending) { model.retryConversation() },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(color = dot.copy(alpha = 0.14f), contentColor = dot, shape = AuraShapes.chip,
+                    border = BorderStroke(0.75.dp, dot.copy(alpha = 0.30f))) {
+                    Row(Modifier.padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (stale || agent.working) PulseDot(dot, size = 6.5.dp)
+                        else Icon(look.icon, null, Modifier.size(12.dp))
+                        Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            // Compact tappable Model / Mode / Usage pill
+            if (session != null) {
+                val modelLabel = model.dev.models?.activeModelName?.takeIf { it.isNotBlank() }
+                val tokLabel = (model.dev.sessionUsage ?: model.dev.taskUsage)?.takeIf { it.tokensTotal > 0L }?.let { formatTokenCount(it.tokensTotal) }
+                val chipText = modelLabel?.take(14) ?: tokLabel
+                Surface(
+                    onClick = onOpenControls,
+                    shape = AuraShapes.chip,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(Modifier.padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Rounded.Tune, "Session controls", Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
+                        if (chipText != null) {
+                            Text(chipText, style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            if (runtime != null && runtime.contextSize > 0) {
+                val used = (runtime.contextUsed * 100 / runtime.contextSize).toInt().coerceIn(0, 100)
+                Text("$used%", style = ForgeTheme.mono.meta,
+                    color = if (used >= 85) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline)
+            }
+            // Stop sits in the working bar by the composer and Resume in the banner that replaces it; only Start lives here.
+            if (controller.offers(SessionAction.Start)) {
+                TextButton(onClick = { controller.perform(SessionAction.Start) }, contentPadding = PaddingValues(horizontal = 8.dp),
+                    enabled = controller.enabled && !model.sending && !model.inputs.busy && !model.tools.fileSaving,
+                    modifier = Modifier.height(34.dp)) {
+                    if (controller.busy) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Start", style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
+        AuraHairline()
     }
 }
 
 @Composable
-private fun ConversationContent(model: ConnectionViewModel, chat: ChatViewState, composer: Boolean) {
+private fun ConversationContent(
+    model: ConnectionViewModel,
+    chat: ChatViewState,
+    composer: Boolean,
+    jumpToMessageId: String? = null,
+    onJumpHandled: () -> Unit = {},
+    onOpenWalkthrough: () -> Unit = {},
+) {
     val session = model.session ?: return
     val pickAttachments = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::addDocuments)
     // Paths in agent text open in Files (images preview; changed files show their diff).
@@ -418,6 +516,17 @@ private fun ConversationContent(model: ConnectionViewModel, chat: ChatViewState,
             // Sending is your own action: always bring the new bubble into view.
             LaunchedEffect(outgoing.size) { if (outgoing.isNotEmpty()) { following = true; listState.scrollToItem(0) } }
             LaunchedEffect(groups.size, groups.lastOrNull()?.messages?.size) { if (following) listState.scrollToItem(0) }
+            LaunchedEffect(jumpToMessageId, groups) {
+                val target = jumpToMessageId ?: return@LaunchedEffect
+                val reversedIdx = groups.asReversed().indexOfFirst { g -> g.messages.any { it.id == target } }
+                if (reversedIdx >= 0) {
+                    following = false
+                    val g = groups.asReversed()[reversedIdx]
+                    if (g.messages.size > 1) expandedGroups = expandedGroups + g.id
+                    listState.animateScrollToItem(reversedIdx)
+                }
+                onJumpHandled()
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(Modifier.fillMaxSize(), state = listState, reverseLayout = true,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -425,10 +534,10 @@ private fun ConversationContent(model: ConnectionViewModel, chat: ChatViewState,
                         outgoingAt[groups.size - 1 - index]?.let { sent -> items(sent.asReversed(), key = { "out:${it.id}" }) { OutgoingBubble(it) } }
                         if (group.messages.size > 1 && isToolMessage(group.messages.first())) {
                             val expanded = expandedGroups.contains(group.id)
-                            if (expanded) items(group.messages.asReversed(), key = { it.id }) { MessageCard(it, model, true, approvals, it.id == liveId) }
+                            if (expanded) items(group.messages.asReversed(), key = { it.id }) { MessageCard(it, model, true, approvals, it.id == liveId, onOpenWalkthrough) }
                             // A folded group still shows the step running right now, under its header.
                             else group.messages.lastOrNull()?.takeIf { it.id == liveId }?.let { current ->
-                                item(key = current.id) { MessageCard(current, model, true, approvals, true) }
+                                item(key = current.id) { MessageCard(current, model, true, approvals, true, onOpenWalkthrough) }
                             }
                             item(key = "group:${group.id}") {
                                 ToolGroupHeader(group.messages, expanded) {
@@ -441,7 +550,7 @@ private fun ConversationContent(model: ConnectionViewModel, chat: ChatViewState,
                             val afterSent = outgoingAt.containsKey(groups.size - 2 - index)
                             items(group.messages.asReversed(), key = { it.id }) { message ->
                                 MessageCard(message, model, older == null || afterSent || older.author != message.author || isToolMessage(older), approvals,
-                                    message.id == liveId)
+                                    message.id == liveId, onOpenWalkthrough)
                             }
                         }
                     }
@@ -593,44 +702,53 @@ private fun Composer(model: ConnectionViewModel, session: ca.mslab.forge.data.Ag
         mode in setOf(InputMode.Direct, InputMode.Steer)
     val queueEnabled = model.live && canQueue && !model.sending && model.draft.isNotBlank() && !model.queue.full
     val enabled = if (queueing) queueEnabled else canSend
-    Surface(color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            model.sendError?.let { ErrorNotice(it) }
-            model.queue.error?.let { ErrorNotice(it) }
-            if (model.queue.count > 0) QueuePanel(model)
-            AttachmentComposer(model)
-            if (queueing && model.attachments.files.isNotEmpty()) InfoNotice("Files can't be queued. Send them once this turn ends.",
-                Modifier.padding(horizontal = 4.dp), Icons.Rounded.AttachFile)
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = onAttach, modifier = Modifier.size(44.dp),
-                    enabled = !model.sending && !model.attachments.importing && model.attachments.files.size < MAX_ATTACHMENTS) {
-                    Icon(Icons.Rounded.AttachFile, "Attach files")
-                }
-                // Hardware keyboards (tablets, Chromebooks): Ctrl/⌘+Enter sends; plain Enter stays a newline.
-                TextField(value = model.draft, onValueChange = model::editDraft,
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp).onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown && event.key == Key.Enter && (event.isCtrlPressed || event.isMetaPressed)) {
-                            if (enabled) model.submitDraft(); true
-                        } else false
-                    }, enabled = !model.sending, maxLines = 6,
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    placeholder = { Text(when (mode) {
-                        InputMode.Queue -> "Queue a follow-up…"
-                        InputMode.Steer -> "Steer the agent…"
-                        else -> "Message the agent…"
-                    }, style = MaterialTheme.typography.bodyMedium) },
-                    shape = RoundedCornerShape(22.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainer))
-                FilledIconButton(onClick = model::submitDraft, enabled = enabled, modifier = Modifier.size(44.dp)) {
-                    if (model.sending || model.attachments.uploading != null)
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                    else if (queueing) Icon(Icons.Rounded.AddToQueue, "Queue follow-up", Modifier.size(20.dp))
-                    else Icon(Icons.AutoMirrored.Rounded.Send, if (mode == InputMode.Steer) "Send into this turn" else "Send", Modifier.size(20.dp))
+    val providerAccent = providerAccentColor(model.task?.agentName ?: session.agentProfileId, ForgeTheme.isDark)
+    Surface(color = ForgeTheme.chrome.copy(alpha = 0.94f)) {
+        Column(Modifier.fillMaxWidth()) {
+            PrismaticSpectrumEdge(active = session.state in setOf("RUNNING", "STARTING") || model.draft.isNotBlank(), accentOverride = providerAccent)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                model.sendError?.let { ErrorNotice(it) }
+                model.queue.error?.let { ErrorNotice(it) }
+                if (model.queue.count > 0) QueuePanel(model)
+                AttachmentComposer(model)
+                if (queueing && model.attachments.files.isNotEmpty()) InfoNotice("Files can't be queued. Send them once this turn ends.",
+                    Modifier.padding(horizontal = 4.dp), Icons.Rounded.AttachFile)
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    IconButton(onClick = onAttach, modifier = Modifier.size(44.dp),
+                        enabled = !model.sending && !model.attachments.importing && model.attachments.files.size < MAX_ATTACHMENTS) {
+                        Icon(Icons.Rounded.AttachFile, "Attach files")
+                    }
+                    // Hardware keyboards (tablets, Chromebooks): Ctrl/⌘+Enter sends; plain Enter stays a newline.
+                    TextField(value = model.draft, onValueChange = model::editDraft,
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp).onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && event.key == Key.Enter && (event.isCtrlPressed || event.isMetaPressed)) {
+                                if (enabled) model.submitDraft(); true
+                            } else false
+                        }, enabled = !model.sending, maxLines = 6,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        placeholder = { Text(when (mode) {
+                            InputMode.Queue -> "Queue a follow-up…"
+                            InputMode.Steer -> "Steer the agent…"
+                            else -> "Message the agent…"
+                        }, style = MaterialTheme.typography.bodyMedium) },
+                        shape = AuraShapes.panel,
+                        colors = TextFieldDefaults.colors(
+                            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainer))
+                    FilledIconButton(
+                        onClick = model::submitDraft,
+                        enabled = enabled,
+                        shape = AuraShapes.action,
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        if (model.sending || model.attachments.uploading != null)
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        else if (queueing) Icon(Icons.Rounded.AddToQueue, "Queue follow-up", Modifier.size(20.dp))
+                        else Icon(Icons.AutoMirrored.Rounded.Send, if (mode == InputMode.Steer) "Send into this turn" else "Send", Modifier.size(20.dp))
+                    }
                 }
             }
         }
@@ -639,8 +757,12 @@ private fun Composer(model: ConnectionViewModel, session: ca.mslab.forge.data.Ag
 
 @Composable
 private fun ToolGroupHeader(messages: List<ChatMessage>, expanded: Boolean, onToggle: () -> Unit) {
-    Surface(Modifier.fillMaxWidth().clickable(onClick = onToggle), shape = MaterialTheme.shapes.extraSmall,
-        color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    Surface(
+        Modifier.fillMaxWidth().clickable(onClick = onToggle),
+        shape = AuraShapes.chip,
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.86f),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Rounded.Build, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -669,14 +791,34 @@ private fun toolIcon(message: ChatMessage): ImageVector = when (message.type) {
 }
 
 @Composable
-private fun MessageCard(message: ChatMessage, model: ConnectionViewModel, header: Boolean,
-    approvals: Map<String, ChatMessage> = emptyMap(), live: Boolean = false) {
+private fun MessageCard(
+    message: ChatMessage,
+    model: ConnectionViewModel,
+    header: Boolean,
+    approvals: Map<String, ChatMessage> = emptyMap(),
+    live: Boolean = false,
+    onOpenWalkthrough: () -> Unit = {},
+) {
     val tool = message.type.startsWith("tool_") || message.type in setOf("log", "script_execution")
     // An open approval usually settles within a second via provider auto-approval; only show it if it lingers.
     if (message.isOpenPermission()) {
         var lingering by remember(message.id) { mutableStateOf(false) }
         LaunchedEffect(message.id) { kotlinx.coroutines.delay(2_500); lingering = true }
         if (!lingering) return
+    }
+    val richDoc = remember(message.id, message.updatedAt, message.metadata) {
+        if (tool) parseRichOutputMessage(message) else null
+    }
+    if (richDoc != null) {
+        RichOutputCard(richDoc, onOpenFile = model::openFileFromChat)
+        return
+    }
+    val walkthroughPreview = remember(message.id, message.updatedAt, message.metadata) {
+        if (tool) parseWalkthroughToolMessage(message) else null
+    }
+    if (walkthroughPreview != null) {
+        WalkthroughToolCard(walkthroughPreview, onOpenWalkthrough = onOpenWalkthrough, onOpenFile = model::openFileFromChat)
+        return
     }
     when {
         message.author == "user" -> UserBubble(message, model)
@@ -686,19 +828,19 @@ private fun MessageCard(message: ChatMessage, model: ConnectionViewModel, header
     }
 }
 
-/** Your prompts: compact, right-aligned. */
+/** Your prompts: compact, right-aligned, architectural diagonal chamfer. */
 @Composable
 private fun UserBubble(message: ChatMessage, model: ConnectionViewModel) {
     Column(Modifier.fillMaxWidth().padding(top = 6.dp, start = 40.dp), horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)) {
+        Surface(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f), contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            shape = AuraShapes.mine, border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (message.content.isNotBlank()) MarkdownText(message.content, Modifier.wrapContentWidth())
                 MessageAttachments(message, model)
             }
         }
-        Text(clockTime(message.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline,
+        Text(clockTime(message.createdAt), style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline,
             modifier = Modifier.padding(end = 4.dp))
     }
 }
@@ -708,8 +850,8 @@ private fun UserBubble(message: ChatMessage, model: ConnectionViewModel) {
 private fun OutgoingBubble(message: OutgoingMessage) {
     Column(Modifier.fillMaxWidth().padding(top = 6.dp, start = 40.dp), horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Surface(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f), contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)) {
+        Surface(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f), contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            shape = AuraShapes.mine, border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (message.content.isNotBlank()) MarkdownText(message.content, Modifier.wrapContentWidth())
                 if (message.files > 0) MetaItem(Icons.Rounded.AttachFile, if (message.files == 1) "1 file" else "${message.files} files")
@@ -739,18 +881,23 @@ private fun AgentMessage(message: ChatMessage, model: ConnectionViewModel, heade
         "message", "content" -> Icons.Rounded.AutoAwesome to (model.task?.agentName?.takeIf { it.isNotBlank() } ?: "Agent")
         else -> Icons.Rounded.Info to (message.metadata?.title ?: message.type.label())
     }
-    Column(Modifier.fillMaxWidth().padding(top = if (header || request) 6.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = if (header || request) 8.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (header || request) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (message.type in setOf("message", "content")) AgentMark(model.session?.agentProfileId?.ifBlank { null } ?: model.task?.agentProfileId, size = 14.dp)
+            if (message.type in setOf("message", "content")) AgentBadge(model.session?.agentProfileId?.ifBlank { null } ?: model.task?.agentProfileId, model.task?.agentName, size = 20.dp)
             else Icon(icon, null, Modifier.size(14.dp), tint = if (request) status.warning else MaterialTheme.colorScheme.primary)
             Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 color = if (request) status.warning else MaterialTheme.colorScheme.onSurface)
-            Text(clockTime(message.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            Text(clockTime(message.createdAt), style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline)
         }
-        Row(Modifier.height(IntrinsicSize.Min)) {
-            if (request) Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(status.warning.copy(alpha = 0.6f)))
-            Column(Modifier.weight(1f).padding(start = if (request) 10.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        VeiledPanel(
+            modifier = Modifier.fillMaxWidth(),
+            shape = AuraShapes.panel,
+            containerColor = ForgeTheme.reply.copy(alpha = 0.84f),
+            borderColor = if (request) status.warning.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+            leftAccent = if (request) status.warning else null,
+        ) {
+            Column(Modifier.fillMaxWidth().padding(start = if (request) 12.dp else 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 MarkdownText(content, Modifier.fillMaxWidth(), if (long && !expanded) 8 else Int.MAX_VALUE)
                 if (long) ShowMore(expanded) { expanded = !expanded }
                 MessageAttachments(message, model)
@@ -800,7 +947,12 @@ private fun ToolRow(message: ChatMessage, model: ConnectionViewModel, tool: Bool
         message.metadata?.status in setOf("failed", "error") -> MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraSmall, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = AuraShapes.chip,
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.86f),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
         Column {
             Row(Modifier.fillMaxWidth().clickable { choice = !expanded }.padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

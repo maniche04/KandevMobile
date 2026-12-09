@@ -34,8 +34,10 @@ import androidx.compose.ui.unit.sp
 import ca.mslab.forge.data.TaskSummary
 import ca.mslab.forge.data.db.StepRow
 import ca.mslab.forge.data.sync.epochMillis
+import ca.mslab.forge.ui.theme.AuraShapes
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 import ca.mslab.forge.ui.theme.ForgeTheme
+import ca.mslab.forge.ui.theme.VeiledPanel
 
 /** Home layouts: a list grouped by step or repository, or the Kandev board. */
 enum class HomeView(val label: String, val icon: ImageVector) {
@@ -91,15 +93,19 @@ internal fun TaskBoard(model: ConnectionViewModel, query: String, onMove: (TaskS
 
 @Composable
 private fun BoardColumnView(model: ConnectionViewModel, column: BoardColumn, open: Set<String>, modifier: Modifier, onMove: (TaskSummary) -> Unit) {
-    Surface(modifier.padding(vertical = 6.dp), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    VeiledPanel(
+        modifier = modifier.padding(vertical = 6.dp),
+        shape = AuraShapes.panel,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.84f),
+    ) {
         Column {
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(stepColor(column.step.color) ?: MaterialTheme.colorScheme.outline))
-                Text(column.step.name.uppercase(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Box(Modifier.size(8.dp).clip(AuraShapes.chip).background(stepColor(column.step.color) ?: MaterialTheme.colorScheme.outline))
+                Text(column.step.name.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false))
-                Text("${column.tasks.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
+                Tag("${column.tasks.size}", mono = true)
             }
             if (column.tasks.isEmpty()) Text("No tasks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
@@ -124,10 +130,18 @@ private fun BoardCard(task: TaskSummary, repository: String?, activity: String?,
     val look = statusLook(status)
     val git = task.summary?.git
     val urgent = task.needsYou()
-    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surface,
-        border = if (urgent) BorderStroke(1.dp, ForgeTheme.status.warning.copy(alpha = 0.7f)) else null,
-        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
-            .combinedClickable(onClick = onClick, onLongClick = onLongPress, onLongClickLabel = "Move or archive task")) {
+    VeiledPanel(
+        shape = AuraShapes.action,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
+        borderColor = if (urgent) ForgeTheme.status.warning.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant,
+        leftAccent = when {
+            urgent -> ForgeTheme.status.warning
+            status.working -> ForgeTheme.status.info
+            else -> null
+        },
+        modifier = Modifier.fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress, onLongClickLabel = "Move or archive task"),
+    ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(task.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 3,
                 overflow = TextOverflow.Ellipsis)

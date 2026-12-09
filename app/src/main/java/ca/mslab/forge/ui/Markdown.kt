@@ -48,7 +48,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ca.mslab.forge.ui.theme.Appearance
+import ca.mslab.forge.ui.theme.AuraShapes
+import ca.mslab.forge.ui.theme.ForgeBodyFace
 import ca.mslab.forge.ui.theme.ForgeCodeFont
+import ca.mslab.forge.ui.theme.ForgeTheme
 
 /** Native text, with parsing off the UI thread and a bounded rendered-span cache. */
 internal class MarkdownRenderer(context: Context) {
@@ -188,7 +193,7 @@ private fun MarkdownTable(table: MarkdownBlock.Table) {
         }
     }
     val border = MaterialTheme.colorScheme.outlineVariant
-    Surface(shape = MaterialTheme.shapes.extraSmall, border = BorderStroke(1.dp, border), color = Color.Transparent) {
+    Surface(shape = AuraShapes.chip, border = BorderStroke(0.75.dp, border), color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.86f)) {
         Column(Modifier.horizontalScroll(rememberScrollState())) {
             (listOf(table.header) + table.rows).forEachIndexed { index, row ->
                 if (index > 0) HorizontalDivider(Modifier.width(widths.fold(0.dp) { a, b -> a + b }), color = border)
@@ -231,19 +236,38 @@ private fun ProseText(content: String, modifier: Modifier = Modifier, maxLines: 
     val color = MaterialTheme.colorScheme.onSurface.toArgb()
     val linkColor = MaterialTheme.colorScheme.primary.toArgb()
     val opener = LocalFileOpener.current
+    val appearance = remember(context) { Appearance.get(context) }
+    val bodyFace by appearance.bodyFace.collectAsStateWithLifecycle()
+    val serifReplies by appearance.serifReplies.collectAsStateWithLifecycle()
+    val replySizeSp = ForgeTheme.replyText.fontSize.value
+    val reading = ForgeTheme.readingLayout
+    val fontRes = remember(bodyFace, serifReplies) {
+        if (serifReplies) R.font.source_serif_4
+        else when (bodyFace) {
+            ForgeBodyFace.Sora -> R.font.sora_regular
+            ForgeBodyFace.SourceSans -> R.font.source_sans_3
+            ForgeBodyFace.DmSans -> R.font.dm_sans
+            ForgeBodyFace.SpaceGrotesk -> R.font.space_grotesk
+            ForgeBodyFace.Hanken -> R.font.hanken_grotesk
+        }
+    }
+    val resolvedTypeface = remember(context, fontRes) { context.resources.getFont(fontRes) }
     val rendered by produceState<CharSequence>(renderer.cached(content) ?: content, renderer, content, opener) {
         val spanned = renderer.render(content)
         value = if (opener == null) spanned else withContext(Dispatchers.Default) { withFileLinks(spanned, opener, linkColor) }
     }
     AndroidView(modifier = modifier, factory = {
         TextView(context).apply {
-            typeface = context.resources.getFont(R.font.hanken_grotesk)
-            textSize = 15f
-            setLineSpacing(0f, 1.2f)
+            typeface = resolvedTypeface
+            textSize = replySizeSp
+            setLineSpacing(0f, if (reading) 1.32f else 1.22f)
             setTextIsSelectable(true)
             movementMethod = LinkMovementMethod.getInstance()
         }
     }, update = {
+        it.typeface = resolvedTypeface
+        it.textSize = replySizeSp
+        it.setLineSpacing(0f, if (reading) 1.32f else 1.22f)
         it.setTextColor(color); it.setLinkTextColor(linkColor); it.maxLines = maxLines
         if (it.text !== rendered) it.text = rendered
     })

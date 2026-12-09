@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,13 +37,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.mslab.forge.data.*
+import ca.mslab.forge.ui.theme.AuraShapes
+import ca.mslab.forge.ui.theme.DiagonalSegmentBar
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 import ca.mslab.forge.ui.theme.ForgeTheme
+import ca.mslab.forge.ui.theme.VeiledPanel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun WorkspacePanel(model: WorkspaceController) {
+internal fun WorkspacePanel(
+    model: WorkspaceController,
+    connection: ConnectionViewModel? = null,
+    onOpenWalkthrough: (() -> Unit)? = null,
+) {
     Column(Modifier.fillMaxSize()) {
         if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (model.tab != WorkspaceTab.Terminal) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
@@ -53,12 +61,15 @@ internal fun WorkspacePanel(model: WorkspaceController) {
                 else -> Icons.Rounded.CloudDone to "Up to date"
             }
             MetaItem(icon, text, Modifier.weight(1f))
-            IconButton(onClick = model::refresh, enabled = model.connected && !model.busy) { Icon(Icons.Rounded.Refresh, "Refresh") }
+            IconButton(onClick = {
+                model.refresh()
+                connection?.dev?.refreshTaskExtras()
+            }, enabled = model.connected && !model.busy) { Icon(Icons.Rounded.Refresh, "Refresh") }
         }
         model.error?.let { ErrorNotice(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
         // A file tapped in the chat that couldn't open: one tap back to where you were reading.
         if (model.returnsToChat && model.file == null && !model.busy) {
-            FilledTonalButton(onClick = model::back, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+            FilledTonalButton(onClick = model::back, shape = AuraShapes.action, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Back to chat")
             }
             return@Column
@@ -66,7 +77,7 @@ internal fun WorkspacePanel(model: WorkspaceController) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (model.tab) {
                 WorkspaceTab.Plan -> PlanPanel(model)
-                WorkspaceTab.Changes -> ChangesPanel(model)
+                WorkspaceTab.Changes -> ChangesPanel(model, connection, onOpenWalkthrough)
                 WorkspaceTab.Files -> FilesPanel(model)
                 WorkspaceTab.Terminal -> TerminalPanel(model)
                 else -> Unit
@@ -191,7 +202,11 @@ private fun GitActions(model: WorkspaceController, status: GitStatus, dirty: Boo
 }
 
 @Composable
-private fun ChangesPanel(model: WorkspaceController) {
+private fun ChangesPanel(
+    model: WorkspaceController,
+    connection: ConnectionViewModel? = null,
+    onOpenWalkthrough: (() -> Unit)? = null,
+) {
     val selected = model.selectedDiff
     if (selected != null) {
         Column {
@@ -215,33 +230,79 @@ private fun ChangesPanel(model: WorkspaceController) {
         }
         return
     }
-    val working = model.changes.statuses.values.flatMap { status -> status.files.values.map { it.copy(repository = status.repository) } }
-    val cumulative = model.changes.cumulative.values.toList()
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        model.gitNotice?.let { notice -> item {
-            Surface(color = ForgeTheme.status.successContainer, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    MarkdownText(notice, Modifier.weight(1f).padding(vertical = 8.dp))
-                    IconButton(onClick = model::clearGitNotice) { Icon(Icons.Rounded.Close, "Dismiss") }
+    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Diffs, 1 = Review, 2 = PR
+    Column(Modifier.fillMaxSize()) {
+        if (connection != null) {
+            val openFindings = connection.dev.review?.findings?.count { it.status == "open" } ?: 0
+            val prCount = connection.dev.prs.size
+            DiagonalSegmentBar(
+                options = listOf(
+                    "Diffs",
+                    if (openFindings > 0) "Review ($openFindings)" else "Review",
+                    if (prCount > 0) "PR ($prCount)" else "PR",
+                ),
+                selected = subTab,
+                onSelect = { subTab = it },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                height = 38.dp,
+            )
+        }
+        when {
+            subTab == 1 && connection != null -> ReviewSubPanel(connection, onOpenFile = connection::openFileFromChat)
+            subTab == 2 && connection != null -> PrSubPanel(connection)
+            else -> {
+                val working = model.changes.statuses.values.flatMap { status -> status.files.values.map { it.copy(repository = status.repository) } }
+                val cumulative = model.changes.cumulative.values.toList()
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    connection?.dev?.walkthrough?.let { wt ->
+                        if (onOpenWalkthrough != null) item(key = "walkthrough-banner") {
+                            VeiledPanel(
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                shape = AuraShapes.panel,
+                                containerColor = ForgeTheme.status.infoContainer.copy(alpha = 0.55f),
+                                borderColor = ForgeTheme.status.info.copy(alpha = 0.40f),
+                                leftAccent = ForgeTheme.status.info,
+                                onClick = onOpenWalkthrough,
+                            ) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Icon(Icons.Rounded.Route, null, Modifier.size(18.dp), tint = ForgeTheme.status.info)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(wt.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${wt.steps.size} guided walkthrough steps", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Tag("Open", content = ForgeTheme.status.info)
+                                }
+                            }
+                        }
+                    }
+                    model.gitNotice?.let { notice -> item {
+                        Surface(color = ForgeTheme.status.successContainer, shape = AuraShapes.panel, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                            Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                MarkdownText(notice, Modifier.weight(1f).padding(vertical = 8.dp))
+                                IconButton(onClick = model::clearGitNotice) { Icon(Icons.Rounded.Close, "Dismiss") }
+                            }
+                        }
+                    } }
+                    model.changes.statuses.values.forEach { status -> item {
+                        RepositoryStatus(status)
+                        if (status.statusState == "ready") Box(Modifier.padding(top = 6.dp)) { GitActions(model, status, status.files.isNotEmpty()) }
+                    } }
+                    if (working.isEmpty() && cumulative.isEmpty()) item {
+                        EmptyState(Icons.Rounded.TaskAlt, if (model.connected) "Working tree clean" else "No saved changes",
+                            if (model.connected) "There are no changes to show for this session." else "Connect to load this session's changes.")
+                    }
+                    if (working.isNotEmpty()) item {
+                        SectionLabel("Working tree") { DiffStat(working.sumOf { it.additions }, working.sumOf { it.deletions }) }
+                    }
+                    items(working, key = { "working:${it.repository}:${it.path}" }) { file -> ChangeRow(file) { model.selectDiff(file) } }
+                    if (cumulative.isNotEmpty()) item {
+                        SectionLabel("Branch changes") { DiffStat(cumulative.sumOf { it.additions }, cumulative.sumOf { it.deletions }) }
+                    }
+                    items(cumulative, key = { "branch:${it.repository}:${it.path}" }) { file -> ChangeRow(file) { model.selectDiff(file) } }
                 }
             }
-        } }
-        model.changes.statuses.values.forEach { status -> item {
-            RepositoryStatus(status)
-            if (status.statusState == "ready") Box(Modifier.padding(top = 6.dp)) { GitActions(model, status, status.files.isNotEmpty()) }
-        } }
-        if (working.isEmpty() && cumulative.isEmpty()) item {
-            EmptyState(Icons.Rounded.TaskAlt, if (model.connected) "Working tree clean" else "No saved changes",
-                if (model.connected) "There are no changes to show for this session." else "Connect to load this session's changes.")
         }
-        if (working.isNotEmpty()) item {
-            SectionLabel("Working tree") { DiffStat(working.sumOf { it.additions }, working.sumOf { it.deletions }) }
-        }
-        items(working, key = { "working:${it.repository}:${it.path}" }) { file -> ChangeRow(file) { model.selectDiff(file) } }
-        if (cumulative.isNotEmpty()) item {
-            SectionLabel("Branch changes") { DiffStat(cumulative.sumOf { it.additions }, cumulative.sumOf { it.deletions }) }
-        }
-        items(cumulative, key = { "branch:${it.repository}:${it.path}" }) { file -> ChangeRow(file) { model.selectDiff(file) } }
     }
 }
 
