@@ -90,6 +90,7 @@ internal fun OfflineAlertSettings(serverUrl: String) {
     var url by rememberSaveable { mutableStateOf(status.relayUrl.ifBlank { relay.defaultRelayUrl(serverUrl) }) }
     var key by rememberSaveable { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
+    var immediate by rememberSaveable { mutableStateOf(relay.immediateCompletions) }
     var editing by rememberSaveable { mutableStateOf(!status.registered) }
     val fcmAvailable = relay.fcmAvailable
     LifecycleResumeEffect(Unit) { relay.refresh(); onPauseOrDispose { } }
@@ -114,11 +115,16 @@ internal fun OfflineAlertSettings(serverUrl: String) {
             OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Pairing key") },
                 leadingIcon = { Icon(Icons.Rounded.Key, null) }, visualTransformation = PasswordVisualTransformation(),
                 supportingText = { Text(if (status.hasKey) "Leave blank to keep the saved pairing key" else "Shown in the relay log: journalctl --user -u forge-relay") })
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = immediate, onCheckedChange = { immediate = it }, enabled = !working)
+                Text("Request immediate turn completion alerts (uses more battery)",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
             Button(onClick = {
                 working = true
                 scope.launch {
                     try {
-                        relay.pairFcm(url, key)
+                        relay.pairFcm(url, key, immediate)
                         editing = false
                     } catch (e: Exception) {
                         relay.setMessage("Pairing failed: ${e.message}. The relay must be reachable over your home network or Tailscale.")

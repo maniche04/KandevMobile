@@ -39,6 +39,11 @@ without an inbound connection to the relay. Do not expose the relay to the publi
    with mode 0600. This server credential is never installed in the APK. The app configuration
    and service account must belong to the same Firebase project.
 
+For a private Android release, pass `-PforgeFirebase=true` to require a matching release configuration.
+On the maintainer's Android runner this flag also stages `~/.forge/google-services.json` after the
+worktree sync and removes the temporary copy on exit. Other builders must supply their own configuration
+in `app/`. Omit the flag and configuration file for the standard build without Firebase.
+
 ## Install the systemd user service
 
 ```sh
@@ -73,8 +78,8 @@ curl --fail http://192.168.1.10:38430/v1/health
 ```
 
 Info should show `fcm: true`; that means a credential file was loaded, not that delivery was
-verified. Health should show Kandev connected. Read the pairing key from the private service
-log or state file; do not post it in an issue. Enable user lingering if this service must run
+verified. Health shows `idle` until the first device registers, then `live` once Kandev acknowledges the subscription.
+Read the pairing key from the private service log or state file; do not post it in an issue. Enable user lingering if this service must run
 while logged out (see the [remote service guide](../remote/README.md#2-install-the-gateway-and-tunnel-services)).
 
 ## Pair a phone
@@ -89,30 +94,93 @@ The relay removes a phone when FCM reports its token as unregistered (for exampl
 removal. Each time Forge comes to the foreground with the relay reachable, it checks that it is still registered and
 pairs again if not; Settings shows when the relay last confirmed the phone.
 
+## Add another phone
+
+Update the whole relay directory and both apps before using invitations. Existing manual pairing is still
+supported. LAN-only users can skip the relay entirely and enter the server address in Forge.
+
+1. On a phone paired with the relay's administrator key, go to **Settings → Paired phones → Add another phone**.
+   Check the listed direct routes. Their existing Kandev API tokens go to the recipient. For a separate
+   Kandev identity use the operator file method below with a newly issued token.
+2. Optional Cloudflare access requires a [fresh approval](../remote/README.md#3-publish-and-enroll) for the
+   recipient. Select **Include new remote access** and pick that file on the issuing phone. Delete transfer
+   copies afterward. The issuing phone's Cloudflare credentials stay on that phone.
+3. Tap **Create code**. On the new installation, choose **Scan setup QR** and allow the camera when prompted.
+   Check the relay address before tapping **Review**. This consumes the code once. Closing the QR display
+   does not invalidate it. Finish pairing within five minutes of creation. A relay restart expires all unused codes.
+4. Check the server addresses. For away alerts, use a build configured for this Firebase project and enable
+   **Pair away alerts and send a test**. Tap **Connect** and allow notifications. Forge waits for the test
+   to arrive. If delivery is unconfirmed, check **Delivery log** and **Send test** before retiring the old phone.
+   Without Firebase, or with the checkbox cleared, Forge imports only the server routes.
+
+Each invitation uses an AES-GCM encrypted profile. The QR or file holds the decryption key and a one-time ticket.
+Treat it like a password. The relay keeps pending ciphertext and hashes in memory. The recipient receives
+a credential for its own alert registration and generates a new alert encryption key locally. Use HTTPS or
+Tailscale for pairing, especially on shared networks. Plain LAN HTTP exposes registration traffic.
+
+**Settings → Paired phones → List phones** on an administrator phone shows registrations and the latest send
+attempt since relay startup. **Revoke alerts** removes a registration. A manually paired phone holds the shared
+administrator key. Rotate that key and re-pair affected phones if it was exposed. Revoke Cloudflare and Kandev
+credentials separately. On a phone you still have, **Alerts when away → Unpair** removes its own registration.
+
+### Recovery without the old phone
+
+On the relay host, prepare a private JSON file outside the checkout. Use a fresh Cloudflare enrollment file
+or a direct profile such as `{"url":"http://192.168.1.10:38429","token":""}`. Optional `local` and `tailscale`
+objects have `url` and `token` fields and require a matching `workspaceAnchor`. Use your actual addresses.
+Run the helper with the service's `RELAY_STATE`, `RELAY_PORT` and `RELAY_HOST` if customized. It contacts
+the running relay on loopback or its configured local interface. The first argument is the address reachable from the phone.
+
+```sh
+node relay/invite.mjs http://192.168.1.10:38430 "$HOME/.forge/new-profile.json" "$HOME/.forge/phone-invite.json"
+```
+
+Transfer only the private invitation file to the phone. Choose **Open invite** on the Connect screen,
+review the addresses and connect. Delete the transfer copies. Use a fresh invitation if interrupted.
+
 ## How alerts are delivered
 
-The relay's push is the primary alert. Every alert is sent at FCM HIGH priority and ends in a visible notification,
-except for the task on the phone's screen: Forge reports that task to the relay, which skips it (`skip … (on screen)` in
-the log). Forge's own live connection only posts an alert when no push arrived within 15 seconds, or at once on a
+The relay requests high priority for approvals, questions, failures and explicit test alerts. Routine turn
+completions use normal FCM priority by default and may arrive later while the phone sleeps. To opt in to high
+priority for completions on one phone, use **Settings → Alerts when away → Change**, check **Request immediate
+turn completion alerts**, then pair again. Update the relay together with the app to use this setting.
+Forge reports the visible task to the relay, which skips it (`skip … (on screen)` in the log).
+Forge's own live connection only posts an alert when no push arrived within 15 seconds, or at once on a
 phone that isn't paired; a push that arrives after such a fallback updates it without a second sound. After a Kandev
 outage the relay compares the reloaded tasks with their last known state and alerts on turns that ended meanwhile.
 
 **Settings → Delivery log** on the phone lists each alert with its arrival time, delay, transport, priority (`high→normal`
 means FCM lowered it) and what Forge did with it. The relay logs one `push <kind> <device> <status> <ms>` line per send.
 
+## Resource limits
+
+With no devices enrolled, the relay closes its watcher and stops health checks. With devices enrolled it keeps
+one workspace subscription and checks server health once a minute. Repeated disconnects use randomized
+exponential backoff until the connection has been stable for a minute. Full catch-up scans run on connection or
+recovery, at most once per minute. A brief reconnect also checks known active jobs first.
+
+The relay limits simultaneous Kandev reads to six and push deliveries to four. It coalesces updates per task
+and holds up to 1,024 distinct task checks. Overflow requests a catch-up scan. Transient activity that starts
+and finishes between scans may be missed during extreme load or outages.
+
 ## API
+
+Pairing-key routes also accept an invited phone’s credential for its own FCM registration only.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
+| POST | `/v1/invitations` | Admin | Store an encrypted profile and credential hash for five minutes |
+| POST | `/v1/invitations/claim` | Single-use ticket | Retrieve the encrypted profile |
+| GET | `/v1/devices` | Admin | List device IDs, names, registration dates and last attempt times |
 | GET | `/v1/health` | — | Kandev link state, device and task counts |
 | GET | `/v1/info` | — | VAPID public key and FCM availability |
-| POST | `/v1/devices` | pairing key | Register `{id, transport:"fcm", token, encryption_key, name}` or legacy `{id, endpoint, p256dh, auth, name}` |
+| POST | `/v1/devices` | pairing key | Register `{id, transport:"fcm", token, encryption_key, name, immediate_completions?}` or legacy `{id, endpoint, p256dh, auth, name}` |
 | GET | `/v1/devices/:id` | pairing key | Registration check: `{ok, transport, name, added, last}`, or 404 `unknown device` |
 | DELETE | `/v1/devices/:id` | pairing key | Unpair |
 | POST | `/v1/devices/:id/presence` | pairing key | `{task_id, ttl}`: the task on screen (alerts for it are skipped); `task_id: null` clears it |
 | POST | `/v1/devices/:id/test` | pairing key | Send a test alert |
 
-Run `node --test relay/fcm.test.mjs` for FCM authentication, payload encryption, UTF-8 limits and relay registration checks. Android unit tests also decrypt a shared Node-generated fixture and reject tampering.
+Run `node --test relay/*.test.mjs` for FCM authentication, payload encryption, UTF-8 limits and relay registration checks. Android unit tests also decrypt a shared Node-generated fixture and reject tampering.
 
 Run `node relay/webpush.test.mjs` to re-check the encryption.
 

@@ -28,8 +28,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.4.3"
+        versionCode = 14
+        versionName = "0.4.5"
         buildConfigField("String", "UPDATE_URL", "\"${updateUrl.replace("\\", "").replace("\"", "")}\"")
     }
     signingConfigs {
@@ -61,6 +61,8 @@ kotlin { jvmToolchain(17) }
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
@@ -101,5 +103,8 @@ dependencies {
 val firebaseConfig = file("google-services.json")
 for ((variant, packageName) in mapOf("Debug" to "ca.mslab.forge.debug", "Release" to "ca.mslab.forge")) {
     val configured = firebaseConfig.isFile && firebaseConfig.readText().contains("\"$packageName\"")
+    if (variant == "Release" && providers.gradleProperty("forgeFirebase").orNull == "true") {
+        check(configured) { "Private release requires app/google-services.json for $packageName." }
+    }
     tasks.matching { it.name == "process${variant}GoogleServices" }.configureEach { onlyIf { configured } }
 }

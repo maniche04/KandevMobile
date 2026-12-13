@@ -45,6 +45,20 @@ Plain HTTP is accepted only for private hosts (RFC 1918, Tailscale `100.64.0.0/1
 single-label names); public hosts need HTTPS. Each release lists the APK's SHA-256 and signing-certificate fingerprint
 and carries a build attestation: `gh attestation verify forge-<version>.apk --repo maniche04/KandevMobile`.
 
+## Moving to another phone
+
+LAN-only setup still works with the server address and optional API token. No QR code, camera permission,
+relay, Firebase or Cloudflare account is needed.
+
+If you already use the relay, update both apps and the relay. On the manually paired phone, open
+**Settings → Paired phones → Add another phone**. Review the routes and create a five-minute code.
+On the new phone, tap **Scan setup QR**, review the relay and routes, choose whether to pair away alerts,
+then tap **Connect**. Both phones need access to the relay during setup. Use your Firebase-enabled build
+for away alerts. Cloudflare access requires a new device file.
+
+See [phone transfer and recovery](relay/README.md#add-another-phone) for details, including file-based
+setup without the old phone.
+
 ## Reaching Kandev from outside your network
 
 The phone needs a route to Kandev wherever you are. Pick one; you can save several in Settings → **Connection routes**
@@ -78,8 +92,15 @@ APK. Cloudflare terminates TLS and can see app traffic. Setup, enrollment and re
 
 ## Optional: away alerts (FCM)
 
-Without this, Forge notifies you whenever it can reach Kandev (it runs a foreground monitor while agents work). For
-alerts while the phone sleeps or is off your network, you need push through Firebase Cloud Messaging:
+Forge detaches the conversation, terminal and workspace panels when you leave the app. Terminal sessions stay
+on the server. With notification permission and no usable FCM pairing, Forge can keep a local monitor running
+for working agents for up to two hours in the background. It stops after two minutes offline or after a short grace
+period when only approvals or questions remain. Reopen Forge to resume monitoring. Alerts can be missed while
+the monitor is stopped.
+
+With FCM paired, Forge releases the live connection after a 30-second background grace period and relies on
+the relay for away alerts. Routine completion alerts can arrive later while the phone sleeps. To request immediate
+delivery, select the option when pairing in **Settings → Alerts when away**.
 
 ```
 Kandev → forge-relay (your host) → your Firebase project → Forge (your build)
@@ -244,4 +265,4 @@ Source map:
 
 ## Attribution
 
-Forge is released under the [MIT License](LICENSE). Bundled fonts, terminal assets, Markwon and Lucide retain their own notices in [licenses/](licenses/). Agent-provider marks belong to their respective owners and identify integrations. Report security issues privately as described in [SECURITY.md](SECURITY.md).
+Forge is released under the [MIT License](LICENSE). Bundled fonts, terminal assets, Markwon, ZXing and Lucide retain their own notices in [licenses/](licenses/). Agent-provider marks belong to their respective owners and identify integrations. Report security issues privately as described in [SECURITY.md](SECURITY.md).

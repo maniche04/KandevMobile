@@ -24,11 +24,21 @@ import ca.mslab.forge.data.sync.Focus
 import ca.mslab.forge.data.sync.LinkState
 import ca.mslab.forge.data.routing.serverRoutes
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
+
+internal fun WireMessage.forConversation(scopeId: String, sessionId: String, taskId: String): Boolean = when (action) {
+    "session.conversation.changed" -> payload["scope_id"]?.jsonPrimitive?.content == scopeId
+    "session.state_changed", "session.activity_changed", "session.pending_action_changed", "message.queue.status_changed",
+    "session.models_updated", "session.mode_changed", "session.git.event", "session.workspace.file.changes" ->
+        payload["session_id"]?.jsonPrimitive?.content == sessionId
+    else -> (action.startsWith("task.plan.") || action.startsWith("task.walkthrough.") ||
+        action.startsWith("task.review.")) && payload["task_id"]?.jsonPrimitive?.content == taskId
+}
 
 class ConnectionViewModel(application: Application) : AndroidViewModel(application) {
     var serverUrl by mutableStateOf(""); private set
@@ -206,7 +216,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private var historyDepth = 1
     private val drafts = mutableMapOf<String, String>()
     private val sendIdentities = mutableMapOf<String, Pair<String, String>>()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
     init {
         viewModelScope.launch {
@@ -289,7 +299,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     fun networkAvailable() {
         networkWake.trySend(Unit); tools.terminal.networkAvailable()
         // Showing saved content: revalidate once the network returns. Reads only; never replays input.
-        viewModelScope.launch { if (cacheNotice != null && !busy && api != null && task == null) refresh() }
+        viewModelScope.launch { if (foreground && cacheNotice != null && !busy && api != null && task == null) refresh() }
     }
     fun networkLost() {
         viewModelScope.launch {
@@ -298,6 +308,52 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private var accessCredential: ca.mslab.forge.security.AccessCredential? = null
+
+    internal var setupNotice by mutableStateOf<String?>(null)
+    internal var pendingSetup by mutableStateOf<ca.mslab.forge.security.PhoneSetup?>(null)
+        private set
+
+    internal fun acceptSetup(setup: ca.mslab.forge.security.PhoneSetup, alerts: Boolean) {
+        load {
+            val saved = setup.validate().profile
+            // Check the server and workspace before replacing any local state.
+            val routes = ca.mslab.forge.data.routing.ServerRoutes(saved)
+            val route = routes.select()
+            val client = ca.mslab.forge.security.accessClient(route.url.toString(), route.access, KandevApi.defaultClient)
+            val fresh = KandevApi(route.url.toString(), route.token, client).connect()
+            require(saved.workspaceAnchor == null || fresh.workspaces.any { it.id == saved.workspaceAnchor })
+            serverUrl = saved.url
+            accessCredential = saved.access
+            connectSaved(saved) { if (alerts) pendingSetup = setup }
+        }
+    }
+
+    internal fun finishSetup() {
+        val setup = pendingSetup ?: return
+        pendingSetup = null
+        setupNotice = "Connecting away alerts…"
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val relay = ca.mslab.forge.push.RelayClient.get(app)
+            try {
+                relay.enroll(setup)
+                if (!ca.mslab.forge.notify.AgentNotifications.canPost(app)) {
+                    setupNotice = "Paired. Enable notifications in Android settings, then send a test from Alerts when away."
+                    return@launch
+                }
+                val entries = ca.mslab.forge.push.PushLog.load(app)
+                val started = System.currentTimeMillis()
+                val confirmed = relay.sendTest().isSuccess && withTimeoutOrNull(20_000) {
+                    entries.first { log -> log.any { it.at >= started && it.kind == "test" && it.outcome == "shown" } }
+                } != null
+                setupNotice = if (confirmed) "Connected. This phone received the test alert."
+                    else "Paired. Test delivery is unconfirmed. Check Settings → Delivery log."
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                setupNotice = "Connected to Kandev. Away alerts could not be paired. Open Settings → Alerts when away."
+            }
+        }
+    }
 
     internal fun connectRemote(enrollment: ca.mslab.forge.security.RemoteEnrollment) {
         load {
@@ -379,7 +435,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         load { connectSaved(saved) }
     }
 
-    private suspend fun connectSaved(saved: SavedConnection) {
+    private suspend fun connectSaved(saved: SavedConnection, onConnected: () -> Unit = {}) {
         cleanup?.join()
         val profile = hub.attach(saved)
         val connection = profile.api
@@ -398,6 +454,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         try { vault.save(anchored) }
         catch (e: Exception) { currentCoroutineContext().ensureActive(); error = "Connected, but the profile could not be saved on this device." }
         token = ""
+        onConnected()
         val selected = pick(fresh.workspaces) ?: return
         if (workspace?.id != selected.id) applyWorkspace(selected) else workspace = selected
         fetchTasks(selected)
@@ -461,7 +518,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         val data = requireNotNull(store)
         data.refreshWorkspace(selected.id)
         cacheNotice = null
-        hub.scope.launch { runCatching { data.prefetch(selected.id) } }
+        hub.prefetch(selected.id)
     }
 
     fun openTask(selected: TaskSummary) {
@@ -520,8 +577,18 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setForeground(active: Boolean) {
         foreground = active
-        // The shared link decides liveness; backgrounding never tears the conversation down by itself.
-        if (active) { startConversation(); usage.refreshIfDue() }
+        if (active) {
+            startConversation()
+            usage.refreshIfDue()
+        } else {
+            // Detach reads only. An explicit send may still be awaiting acknowledgement.
+            streamJob?.cancel()
+            streamJob = null
+            link.setFocus(null)
+            live = false
+            tools.onDisconnected()
+            dev.onDisconnected()
+        }
     }
 
     fun retryConversation() { pauseConversation(); hub.networkAvailable(); startConversation() }
@@ -531,6 +598,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
      * socket that is already up; cached messages stay on screen meanwhile. Each (re)connect resubscribes.
      */
     private fun startConversation() {
+        if (!foreground) return
         val selected = session ?: return
         val taskId = task?.id ?: return
         if (api == null || conversationRestore?.isActive == true || streamJob?.isActive == true) return
@@ -546,8 +614,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                 var backoff = 1_000L
                 while (true) {
                     try { followConversation(selected, taskId); return@collectLatest }
-                    catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
+                        currentCoroutineContext().ensureActive()
                         live = false
                         liveStatus = "Connection interrupted · retrying"
                         tools.onDisconnected()
@@ -563,14 +631,19 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private suspend fun followConversation(selected: AgentSession, taskId: String) = coroutineScope {
         val connection = requireNotNull(api)
         // Listen before subscribing so nothing between the ack and the history read is lost.
-        val inbox = Channel<WireMessage>(Channel.UNLIMITED)
-        val pump = launch(start = CoroutineStart.UNDISPATCHED) { link.events.collect { inbox.trySend(it) } }
         val scopeId = "core:android:${UUID.randomUUID()}"
-        var subscribed = false
+        val inbox = Channel<WireMessage>(256)
+        val pump = launch(start = CoroutineStart.UNDISPATCHED) {
+            link.events.collect { event ->
+                // Restart this scope and re-read history on overflow. Never drop a delta silently.
+                if (event.forConversation(scopeId, selected.id, taskId) && !inbox.trySend(event).isSuccess) throw IOException("Conversation backlog")
+            }
+        }
+        var subscriptionRequested = false
         try {
             link.focus(Focus(taskId, selected.id))
+            subscriptionRequested = true
             var projection = subscribeConversation(selected.id, scopeId)
-            subscribed = true
             live = true
             liveStatus = "Live"
             cacheNotice = null
@@ -588,6 +661,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                         if (payload["scope_id"]?.jsonPrimitive?.content != scopeId) continue
                         if (payload["terminal"]?.jsonPrimitive?.booleanOrNull == true) {
                             liveStatus = "Session unavailable"
+                            pump.cancel()
+                            tools.onDisconnected()
+                            dev.onDisconnected()
                             awaitCancellation()
                         }
                         val change = runCatching {
@@ -597,9 +673,25 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                             messages = change.getOrThrow()
                             val delta = json.decodeFromJsonElement(ConversationChange.serializer(), payload)
                             for (operation in delta.operations.filter { it.entity == "turn" }) {
-                                inputTurns = if (operation.kind == "remove") inputTurns?.filterNot { it.id == operation.id }
-                                else operation.turn?.takeIf { it.id == operation.id && it.sessionId == selected.id }?.let { turn ->
-                                    inputTurns?.filterNot { it.id == turn.id }?.plus(turn)
+                                if (operation.kind == "remove") {
+                                    inputTurns = inputTurns?.filterNot { it.id == operation.id }
+                                } else {
+                                    val turn = operation.turn?.takeIf { it.id == operation.id && it.sessionId == selected.id }
+                                    if (turn != null) inputTurns = (inputTurns ?: emptyList()).filterNot { it.id == turn.id } + turn
+                                }
+                            }
+                            val missingRequestTurn = delta.operations.any { op ->
+                                op.entity == "message" && op.kind == "upsert" &&
+                                    op.message?.get("type")?.jsonPrimitive?.contentOrNull in setOf("clarification_request", "permission_request") &&
+                                    op.message?.get("turn_id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                                        ?.let { tid -> inputTurns?.none { it.id == tid } != false } == true
+                            }
+                            if (missingRequestTurn) launch {
+                                runCatching { connection.listTurns(selected.id) }.onSuccess { freshTurns ->
+                                    if (session?.id == selected.id) {
+                                        inputTurns = freshTurns
+                                        persist("turns:${selected.id}", TurnList.serializer(), TurnList(freshTurns))
+                                    }
                                 }
                             }
                             cacheConversation()
@@ -618,14 +710,14 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                             refreshHistory(connection, selected.id)
                         }
                     }
-                    "session.state_changed", "session.activity_changed" -> updateSessionState(event, selected.id)
+                    "session.state_changed", "session.activity_changed", "session.pending_action_changed" -> updateSessionState(event, selected.id)
                     "message.queue.status_changed" -> queue.onStatus(payload)
                 }
             }
         } finally {
             pump.cancel()
             // Release this screen's conversation scope; the socket itself stays up for everything else.
-            if (subscribed) hub.scope.launch {
+            if (subscriptionRequested) hub.scope.launch {
                 runCatching { link.request("session.conversation.unsubscribe", buildJsonObject {
                     put("session_id", selected.id); put("scope_id", scopeId)
                 }, 10_000) }
@@ -665,6 +757,12 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                 session = session?.let(::live)
                 sessions = sessions.map { if (it.id == sessionId) live(it) else it }
             }
+            "session.pending_action_changed" -> {
+                val pending = payload["pending_action"]?.jsonPrimitive?.contentOrNull?.ifBlank { null }
+                fun next(value: AgentSession) = value.copy(pendingAction = pending)
+                session = session?.let(::next)
+                sessions = sessions.map { if (it.id == sessionId) next(it) else it }
+            }
         }
     }
 
@@ -682,8 +780,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                 val first = async { connection.listMessages(sessionId) }
                 turns.await() to first.await()
             }
-            inputTurns = turns
-            turns?.let { persist("turns:$sessionId", TurnList.serializer(), TurnList(it)) }
+            if (turns != null) {
+                inputTurns = turns
+                persist("turns:$sessionId", TurnList.serializer(), TurnList(turns))
+            }
             val newest = orderedMessages(first.messages)
             val overlap = newest.firstOrNull()?.let { oldest -> messages.indexOfFirst { it.id == oldest.id } } ?: -1
             if (reuseOlder && historyDepth > 1 && first.hasMore && overlap > 0) {
@@ -1146,6 +1246,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun disconnect() {
+        pendingSetup = null
+        setupNotice = null
         request?.cancel(); generation++; busy = false
         stopConversation()
         api = null; snapshot = null; workspace = null; task = null

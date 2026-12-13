@@ -29,7 +29,8 @@ internal data class ClarificationResolution(val success: Boolean, val claimed: B
     val response: ClarificationResponse)
 @Serializable
 internal data class ClarificationResponse(@SerialName("pending_id") val pendingId: String,
-    val answers: List<QuestionAnswer>, val rejected: Boolean, @SerialName("reject_reason") val reason: String = "")
+    val answers: List<QuestionAnswer> = emptyList(), val rejected: Boolean = false,
+    @SerialName("reject_reason") val reason: String = "")
 
 internal sealed interface PendingInput {
     val key: String
@@ -46,29 +47,57 @@ internal data class InputContext(val taskId: String, val session: AgentSession?,
     val turns: List<SessionTurn>?, val live: Boolean) {
     fun pending(): PendingInput? {
         val selected = session ?: return null
-        val eligible = turns?.filter { turn ->
+        if (selected.state !in setOf("RUNNING", "WAITING_FOR_INPUT")) return null
+        val rows = messages.filter { it.sessionId == selected.id }
+        if (turns == null) {
+            if (selected.pendingAction != "clarification") return null
+            return pendingQuestions(rows, newestMessageTurnId(rows))
+        }
+        val eligible = turns.filter { turn ->
             turn.sessionId == selected.id && turn.metadata?.get("lifecycle_only") !in
                 setOf(JsonPrimitive(true), JsonPrimitive(1), JsonPrimitive("true"), JsonPrimitive("1"))
-        } ?: return null
-        val turn = eligible.maxWithOrNull(compareBy<SessionTurn> { it.completedAt == null }
-            .thenBy { java.time.Instant.parse(it.startedAt) }.thenBy { java.time.Instant.parse(it.createdAt) }.thenBy { it.id }) ?: return null
-        if (turn.completedAt != null || selected.state !in setOf("RUNNING", "WAITING_FOR_INPUT")) return null
-        val rows = messages.filter { it.sessionId == selected.id }
-        val permission = rows.lastOrNull { it.type == "permission_request" && it.turnId == turn.id }
-        if (turn.completedAt == null && permission?.metadata?.let { it.status == null || it.status == "pending" } == true &&
-            !permission.metadata?.requestId.isNullOrBlank() && !permission.metadata?.pendingId.isNullOrBlank()) return PendingInput.Permission(permission)
-        val pending = rows.lastOrNull { it.type == "clarification_request" &&
-            (it.turnId == turn.id || (turn.completedAt == null && it.metadata?.agentDisconnected == true)) &&
-            (it.metadata?.status == null || it.metadata.status == "pending") } ?: return null
-        val id = pending.metadata?.pendingId?.takeIf { it.isNotBlank() } ?: return null
-        val bundle = rows.filter { it.type == "clarification_request" && it.metadata?.pendingId == id }
-            .sortedBy { it.metadata?.questionIndex ?: 0 }
-        val total = bundle.maxOfOrNull { it.metadata?.questionTotal ?: 1 } ?: 1
-        val active = bundle.filter { it.metadata?.status == null || it.metadata.status == "pending" }
-        val questions = active.mapNotNull { it.metadata?.question }
-        return PendingInput.Questions(id, active, bundle.size >= total && questions.size == active.size &&
-            questions.isNotEmpty() && questions.all { it.id.isNotBlank() } && questions.map { it.id }.distinct().size == questions.size)
+        }
+        val turn = eligible.maxWithOrNull(compareBy<SessionTurn> { it.completedAt.isNullOrBlank() }
+            .thenBy { parseTurnInstant(it.startedAt) }.thenBy { parseTurnInstant(it.createdAt) }.thenBy { it.id }) ?: return null
+        if (turn.completedAt.isNullOrBlank()) {
+            val permission = rows.lastOrNull { it.type == "permission_request" && it.turnId == turn.id }
+            if (permission?.metadata?.let { it.status == null || it.status == "pending" } == true &&
+                !permission.metadata?.requestId.isNullOrBlank() && !permission.metadata?.pendingId.isNullOrBlank()) {
+                return PendingInput.Permission(permission)
+            }
+        }
+        // Clarifications stay active on the newest durable turn even after it completes (e.g. offline/detached wait).
+        return pendingQuestions(rows, turn.id)
     }
+}
+
+private fun parseTurnInstant(value: String): java.time.Instant =
+    runCatching { java.time.Instant.parse(value) }.getOrDefault(java.time.Instant.MIN)
+
+private fun newestMessageTurnId(rows: List<ChatMessage>): String? = rows
+    .filter { !it.turnId.isNullOrBlank() }
+    .maxWithOrNull(compareBy<ChatMessage> { parseTurnInstant(it.createdAt) }.thenBy { it.id })
+    ?.turnId
+
+private fun pendingQuestions(rows: List<ChatMessage>, turnId: String?): PendingInput.Questions? {
+    val pending = rows.lastOrNull {
+        it.type == "clarification_request" &&
+            (turnId == null || it.turnId == turnId) &&
+            it.metadata?.parentQuestion != true &&
+            (it.metadata?.status == null || it.metadata.status == "pending")
+    } ?: return null
+    val id = pending.metadata?.pendingId?.takeIf { it.isNotBlank() } ?: return null
+    val bundle = rows.filter {
+        it.type == "clarification_request" &&
+            (turnId == null || it.turnId == turnId) &&
+            it.metadata?.pendingId == id &&
+            it.metadata?.parentQuestion != true
+    }.sortedBy { it.metadata?.questionIndex ?: 0 }
+    val total = bundle.maxOfOrNull { it.metadata?.questionTotal ?: 1 } ?: 1
+    val active = bundle.filter { it.metadata?.status == null || it.metadata.status == "pending" }
+    val questions = active.mapNotNull { it.metadata?.question }
+    return PendingInput.Questions(id, active, bundle.size >= total && questions.size == active.size &&
+        questions.isNotEmpty() && questions.all { it.id.isNotBlank() } && questions.map { it.id }.distinct().size == questions.size)
 }
 
 internal fun permissionPayload(context: InputContext, pending: PendingInput.Permission, option: PermissionOption): JsonObject {

@@ -71,7 +71,11 @@ internal class WorkspaceController(
     }
 
     fun onConnected() { connected = true; loaded.clear(); loadPanel(true); if (tab == WorkspaceTab.Terminal) terminal.resume() }
-    fun onDisconnected() { connected = false; terminal.pause() }
+    fun onDisconnected() {
+        connected = false
+        invalidation?.cancel()
+        terminal.pause()
+    }
     fun refresh() { val opened = file; if (tab == WorkspaceTab.Files && opened != null) openFile(opened.path) else loadPanel(true) }
 
     private fun <T> read(key: String, serializer: KSerializer<T>, fetch: suspend () -> T, assign: (T) -> Unit) {
@@ -458,6 +462,7 @@ internal class WorkspaceController(
     }
 
     fun connectTerminal(info: TerminalInfo) {
+        if (!connected || tab != WorkspaceTab.Terminal) return
         val selected = session ?: return
         val environment = selected.environmentId ?: return
         terminal.connect(environment, info.id)

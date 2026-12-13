@@ -43,7 +43,7 @@ export function createFcm(credentials, request = fetch) {
     async send(device, alert) {
       const token = await accessToken();
       const message = { token: device.token, data: encryptAlert(device.encryption_key, alert),
-        android: { priority: 'HIGH', ttl: '86400s' } };
+        android: { priority: alert.kind === 'turn_finished' && !device.immediate_completions ? 'NORMAL' : 'HIGH', ttl: '86400s' } };
       // FCM's 4096-byte limit includes the data keys and values; leave room for metadata.
       if (Buffer.byteLength(JSON.stringify(message.data)) > 3800) throw new Error('Encrypted alert exceeds FCM payload limit');
       const response = await request(`https://fcm.googleapis.com/v1/projects/${credentials.project_id}/messages:send`, {

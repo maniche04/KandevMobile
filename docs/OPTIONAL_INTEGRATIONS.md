@@ -12,6 +12,7 @@ below is required for task navigation, chat, plans or cached history.
 | Tailscale access | Tailscale connectivity | Phone and server, or a tailnet subnet router | Use LAN or HTTPS instead |
 | Cloudflare access | Cloudflare account/domain, cloudflared, Python 3.9+, Node.js 22+ and the included gateway | Operator's server | Direct LAN/Tailscale/HTTPS still works |
 | Alerts while unreachable/asleep | Included forge-relay, Node.js 22+, Firebase project/service account; matching Firebase APK configuration and Google Play services | Relay host and phone | Live monitoring and in-app state still work when connected; no FCM fallback |
+| One-time phone setup | Updated relay and optional camera permission for QR scanning | Relay host and phone | Open a private invitation file or connect manually without a relay |
 | Terminal rendering | Enabled Android System WebView | Phone | Terminal panel cannot render; other screens work |
 | Git/PR operations and shells | Git, repository credentials and tools supported by the Kandev executor | Kandev execution environment | Affected server operations are unavailable |
 | Open an attachment in another app | An Android app handling that file type | Phone | Use supported native previews or Save a copy |

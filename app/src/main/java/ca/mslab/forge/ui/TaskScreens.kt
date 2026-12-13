@@ -43,6 +43,7 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import ca.mslab.forge.data.ChatMessage
+import ca.mslab.forge.data.PendingInput
 import ca.mslab.forge.data.approvalsByToolCall
 import ca.mslab.forge.data.isAutoApproved
 import ca.mslab.forge.data.isOpenPermission
@@ -892,6 +893,16 @@ private fun AgentMessage(message: ChatMessage, model: ConnectionViewModel, heade
     var expanded by rememberSaveable(message.id) { mutableStateOf(true) }
     val status = ForgeTheme.status
     val request = message.type in setOf("permission_request", "clarification_request")
+    val activePending = if (request) model.inputs.pending?.takeIf { pending ->
+        when (pending) {
+            is PendingInput.Permission -> message.type == "permission_request" &&
+                message.id == pending.message.id &&
+                message.metadata?.requestId == pending.message.metadata?.requestId
+            is PendingInput.Questions -> message.type == "clarification_request" &&
+                message.metadata?.pendingId == pending.pendingId &&
+                (message.metadata?.status == null || message.metadata.status == "pending")
+        }
+    } else null
     val content = (if (message.type == "clarification_request") message.metadata?.question?.prompt ?: message.content else message.content)
         .ifBlank { message.type.label() }
     val long = content.length > 2000
@@ -911,10 +922,10 @@ private fun AgentMessage(message: ChatMessage, model: ConnectionViewModel, heade
             Text(clockTime(message.createdAt), style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline)
         }
         val body: @Composable () -> Unit = {
-            MarkdownText(content, Modifier.fillMaxWidth(), if (long && !expanded) 8 else Int.MAX_VALUE)
+            MarkdownText(content, Modifier.fillMaxWidth(), if (long && !expanded) 8 else Int.MAX_VALUE, selectable = activePending == null)
             if (long) ShowMore(expanded) { expanded = !expanded }
             MessageAttachments(message, model)
-            if (request) RequestDetails(message)
+            if (request) RequestDetails(message, activePending)
             if (message.requestsInput && !request) InfoNotice("This input type is not supported yet. Respond in the Kandev web client.",
                 icon = Icons.Rounded.OpenInBrowser)
         }
@@ -925,6 +936,7 @@ private fun AgentMessage(message: ChatMessage, model: ConnectionViewModel, heade
                 containerColor = ForgeTheme.reply.copy(alpha = 0.84f),
                 borderColor = status.warning.copy(alpha = 0.50f),
                 leftAccent = status.warning,
+                onClick = activePending?.takeUnless { model.inputs.busy }?.let { pending -> { model.inputs.open(pending) } },
             ) {
                 Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     body()
@@ -940,7 +952,7 @@ private fun AgentMessage(message: ChatMessage, model: ConnectionViewModel, heade
 }
 
 @Composable
-private fun RequestDetails(message: ChatMessage) {
+private fun RequestDetails(message: ChatMessage, activePending: PendingInput? = null) {
     val status = ForgeTheme.status
     if (message.type == "permission_request") (message.metadata?.actionDetails?.command ?: message.metadata?.actionDetails?.path)?.let {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.extraSmall) {
@@ -958,7 +970,18 @@ private fun RequestDetails(message: ChatMessage) {
         "rejected", "denied", "cancelled", "expired" -> MaterialTheme.colorScheme.error to Icons.Rounded.Cancel
         else -> status.warning to Icons.Rounded.Schedule
     }
-    MetaItem(icon, state.label(), color = color)
+    if (activePending != null) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            MetaItem(icon, state.label(), color = color)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(if (activePending is PendingInput.Permission) "Review" else "Answer",
+                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = status.warning)
+                Icon(Icons.Rounded.ChevronRight, null, Modifier.size(16.dp), tint = status.warning)
+            }
+        }
+    } else {
+        MetaItem(icon, state.label(), color = color)
+    }
 }
 
 @Composable

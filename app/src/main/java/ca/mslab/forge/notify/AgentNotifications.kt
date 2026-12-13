@@ -128,20 +128,38 @@ internal object AgentNotifications {
         }
         hub.scope.launch {
             hub.profile.collectLatest { profile ->
+                val dao = profile?.database?.dao() ?: return@collectLatest
+                val relay = ca.mslab.forge.push.RelayClient.get(app)
+                val work = dao.activeTasks().map { rows -> rows.any { it.needsMonitor } }
+                val push = relay.status.map { it.registered && it.usesFcm && relay.fcmAvailable }
+                val online = hub.link.state.map { it == LinkState.Live }.distinctUntilChanged()
+                // The background deadline survives changes to task membership and repeated retries.
+                hub.foreground.collectLatest { visible ->
+                    val started = android.os.SystemClock.elapsedRealtime()
+                    combine(work, push, online, ::MonitorState).distinctUntilChanged().collectLatest { state ->
+                        val elapsed = android.os.SystemClock.elapsedRealtime() - started
+                        val remaining = state.remaining(visible, elapsed)
+                        if (visible && state.working && !state.push && state.online) AgentMonitorService.ensure(app)
+                        if (remaining != null) {
+                            delay(remaining)
+                            AgentMonitorService.stop(app)
+                        }
+                    }
+                }
+            }
+        }
+        hub.scope.launch {
+            hub.profile.collectLatest { profile ->
                 // Null is normal during cold-start profile restoration; keep delivered push alerts.
                 if (profile == null) return@collectLatest
                 val dao = profile.database.dao()
                 var previous: Map<String, Seen>? = null
-                var idleSince = 0L
                 combine(dao.activeTasks(), dao.runtimes(), hub.link.state) { active, runtimes, link -> Triple(active, runtimes, link) }
                     .conflate()
                     .collect { (active, runtimes, link) ->
-                        val running = active.filter { it.running }
+                        val running = active.filter { it.needsMonitor }
                         running.forEach { runningSince.putIfAbsent(it.id, System.currentTimeMillis()) }
                         runningSince.keys.retainAll(running.map { it.id }.toSet())
-                        val wantMonitor = active.isNotEmpty()
-                        if (wantMonitor) { idleSince = 0; AgentMonitorService.ensure(app) }
-                        else if (idleSince == 0L) idleSince = System.currentTimeMillis()
                         // Live progress is only shown while it is actually live; cached rows can be stale.
                         val byRuntime = runtimes.associateBy { it.sessionId }
                         val posted = renderLive(app, if (link == LinkState.Live) running else emptyList(), byRuntime, hub)
@@ -162,7 +180,6 @@ internal object AgentNotifications {
                             app.getSystemService(NotificationManager::class.java).cancel("alert:$id", 0)
                         }
                         for ((id, old) in before) if (old.running && now[id]?.running != true) dismissed.remove("live:$id")
-                        if (!wantMonitor && System.currentTimeMillis() - idleSince > 90_000) AgentMonitorService.stop(app)
                         // At most one redraw per second while agents stream; conflate() keeps only the latest
                         // state, so the final update is never lost (Android drops posts above ~5/s).
                         if (posted) delay(1_000)
@@ -187,14 +204,6 @@ internal object AgentNotifications {
                             eventAt, turn.sessionId)
                     }
                 }
-            }
-        }
-        // Idle grace period: re-evaluate periodically so the monitor stops even without new events.
-        hub.scope.launch {
-            while (isActive) {
-                delay(60_000)
-                val profile = hub.profile.value ?: continue
-                if (profile.database.dao().activeTasks().first().isEmpty()) AgentMonitorService.stop(app)
             }
         }
     }

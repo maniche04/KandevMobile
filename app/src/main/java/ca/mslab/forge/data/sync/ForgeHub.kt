@@ -29,8 +29,8 @@ internal class ForgeHub(private val app: Application) {
     /** Task to open from a notification tap. */
     val deepLink = MutableStateFlow<DeepLink?>(null)
 
-    private var foreground = false
-    private var monitoring = false
+    val foreground = MutableStateFlow(false)
+    @Volatile private var monitoring = false
     private var jobs: Job? = null
 
     init {
@@ -67,13 +67,16 @@ internal class ForgeHub(private val app: Application) {
 
     fun selectWorkspace(id: String) {
         if (workspaceId.value == id) return
+        prefetchJob?.cancel()
         workspaceId.value = id
         prefs.edit().putString("workspace", id).apply()
     }
 
     fun setForeground(value: Boolean) {
-        val returning = value && !foreground
-        foreground = value; updateLink()
+        val returning = value && !foreground.value
+        foreground.value = value
+        if (!value) prefetchJob?.cancel()
+        updateLink()
         // Back in the app with the link still up: events kept the database current, so only revalidate
         // after a longer absence (not after a file picker or a quick app switch).
         if (returning && link.state.value == LinkState.Live && System.currentTimeMillis() - lastRevalidate > 60_000) revalidate()
@@ -82,6 +85,19 @@ internal class ForgeHub(private val app: Application) {
     @Volatile private var lastRevalidate = 0L
     @Volatile private var lastTrim = 0L
 
+    @Volatile private var prefetchJob: Job? = null
+
+    @Synchronized
+    fun prefetch(workspace: String) {
+        val profile = _profile.value ?: return
+        if (!foreground.value || workspaceId.value != workspace || prefetchJob?.isActive == true) return
+        prefetchJob = scope.launch {
+            delay(1_500) // Give the visible conversation priority on reconnect.
+            if (foreground.value && workspaceId.value == workspace && link.state.value == LinkState.Live)
+                runCatching { profile.store.prefetch(workspace, limit = 3) }
+        }
+    }
+
     /** Full refresh of the selected workspace plus prefetch. */
     fun revalidate() {
         val profile = _profile.value ?: return
@@ -89,10 +105,18 @@ internal class ForgeHub(private val app: Application) {
         lastRevalidate = System.currentTimeMillis()
         scope.launch {
             runCatching { profile.store.refreshWorkspace(workspace) }
-            runCatching { profile.store.prefetch(workspace) }
+            prefetch(workspace)
         }
     }
-    fun setMonitoring(value: Boolean) { monitoring = value; updateLink() }
+    @Synchronized
+    fun setMonitoring(value: Boolean) {
+        monitoring = value
+        if (!value && !foreground.value) {
+            // The monitor already applied its idle/offline grace or exhausted its budget.
+            linger?.cancel()
+            link.stop()
+        } else updateLink()
+    }
     fun routesChanged() {
         link.stop(); updateLink()
         scope.launch { runCatching { _profile.value?.routes?.select() }; link.wakeUp() }
@@ -101,6 +125,7 @@ internal class ForgeHub(private val app: Application) {
     fun networkAvailable() {
         _profile.value?.routes?.let { routes ->
             routes.networkChanged()
+            if (!foreground.value && !monitoring) return
             scope.launch { runCatching { routes.select() }; link.wakeUp() }
         }
     }
@@ -109,7 +134,7 @@ internal class ForgeHub(private val app: Application) {
 
     /**
      * Brief trips away (file picker, share sheet, a quick app switch) keep the socket: it is only
-     * closed after two minutes in the background with no agent to monitor.
+     * closed after thirty seconds in the background with no agent to monitor.
      */
     @Synchronized
     private fun updateLink() {
@@ -117,8 +142,11 @@ internal class ForgeHub(private val app: Application) {
         linger?.cancel(); linger = null
         when {
             profile == null -> link.stop()
-            foreground || monitoring -> link.start(profile.api)
-            else -> linger = scope.launch { delay(120_000); if (!foreground && !monitoring) link.stop() }
+            foreground.value || monitoring -> link.start(profile.api)
+            else -> linger = scope.launch {
+                delay(30_000)
+                synchronized(this@ForgeHub) { if (!foreground.value && !monitoring) link.stop() }
+            }
         }
     }
 
@@ -131,7 +159,7 @@ internal class ForgeHub(private val app: Application) {
                     if (route != null) {
                         if (previous != null && previous != route) { link.stop(); updateLink() }
                         previous = route
-                    } else if (previous != null) {
+                    } else if (previous != null && (foreground.value || monitoring)) {
                         // Find an alternative for future requests; never repeat the failed request.
                         scope.launch { runCatching { profile.routes.select() } }
                     }
@@ -141,27 +169,44 @@ internal class ForgeHub(private val app: Application) {
             // Events are only missed while the link is down (a dropped socket always reconnects), so every
             // reconnect revalidates. A brief drop costs one task-list read; a longer absence refreshes all.
             launch {
-                link.connected.collect { downFor ->
-                    val workspace = workspaceId.value ?: return@collect
+                var nextRefresh = 0L
+                link.connected.conflate().collect { downFor ->
+                    // Repeated short drops should not trigger a workspace scan per socket.
+                    delay((nextRefresh - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                    if (link.state.value != LinkState.Live) return@collect
+                    nextRefresh = android.os.SystemClock.elapsedRealtime() + 15_000L
+                    val visible = foreground.value
+                    val selected = workspaceId.value
+                    // Reconcile stale jobs outside the workspace covered by the foreground scan.
+                    profile.database.dao().activeTasks().first()
+                        .filter { (!visible || it.workspaceId != selected) && it.running && it.pendingAction == null }
+                        .forEach { profile.store.refetchTask(it.id) }
+                    if (!visible) {
+                        lastRevalidate = 0L
+                        return@collect
+                    }
+                    val workspace = selected ?: return@collect
                     val now = System.currentTimeMillis()
                     val brief = downFor < 30_000 && now - lastRevalidate < 10 * 60_000
                     if (brief) { runCatching { profile.store.refreshWorkspace(workspace, structure = false) }; return@collect }
                     lastRevalidate = now
                     runCatching { profile.store.refreshWorkspace(workspace) }
-                    runCatching { profile.store.prefetch(workspace) }
+                    prefetch(workspace)
                     if (now - lastTrim > 6 * 3600_000L) { lastTrim = now; runCatching { profile.store.trim() } }
                 }
             }
             // Stream live activity for running sessions only.
             launch {
                 profile.database.dao().activeTasks().map { rows ->
-                    rows.filter { it.running }.mapNotNull { it.toTask()?.primarySessionId }.toSet()
+                    rows.filter { it.running && it.pendingAction == null }.mapNotNull { it.toTask()?.primarySessionId }.toSet()
                 }.distinctUntilChanged().collect(link::watchSessions)
             }
         }
     }
 
     private fun close(profile: Profile) {
+        prefetchJob?.cancel()
+        lastRevalidate = 0L
         jobs?.cancel(); jobs = null
         linger?.cancel(); linger = null
         link.stop()

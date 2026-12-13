@@ -75,6 +75,7 @@ internal fun SettingsScreen(model: ConnectionViewModel, onClose: () -> Unit) {
             item { SectionLabel("Alerts when away") }
             item { OfflineAlertSettings(model.hub.profile.value?.routes?.config?.local?.url ?: model.serverUrl) }
             item { DeliveryLog() }
+            profile?.routes?.config?.let { saved -> item { ManagePhones(saved) } }
             item { SectionLabel("About") }
             item {
                 SettingsCard {

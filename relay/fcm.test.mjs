@@ -33,16 +33,17 @@ test('JWT authentication, cached token, encrypted data, and stale-token classifi
     assert.equal(url, 'https://fcm.googleapis.com/v1/projects/test-project/messages:send');
     assert.equal(options.headers.Authorization, 'Bearer test-token');
     const { message } = JSON.parse(options.body);
-    assert.equal(message.android.priority, 'HIGH');
+    assert.equal(message.android.priority, sends === 1 ? 'NORMAL' : 'HIGH');
     assert.equal(message.notification, undefined);
-    assert.deepEqual(decrypt(message.data), { v: 1, ...fixture.alert });
+    assert.deepEqual(decrypt(message.data), { v: 1, ...fixture.alert, kind: sends === 0 ? 'test' : 'turn_finished' });
     sends++;
     return sends === 1 ? Response.json({ name: 'message/1' })
       : Response.json({ error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, { status: 404 });
   });
   const device = { token: 'device-token', encryption_key: fixture.key };
   assert.equal((await client.send(device, fixture.alert)).status, 200);
-  assert.equal((await client.send(device, fixture.alert)).unregistered, true);
+  assert.equal((await client.send(device, { ...fixture.alert, kind: 'turn_finished' })).unregistered, true);
+  await client.send({ ...device, immediate_completions: true }, { ...fixture.alert, kind: 'turn_finished' });
   assert.equal(authCalls, 1);
 });
 test('credential errors surface without including credentials', async () => {
@@ -70,12 +71,15 @@ test('relay registration preserves legacy devices and validates FCM configuratio
       child.stdout.on('data', data => { if (String(data).includes('pairing key:')) { clearTimeout(timer); resolve(); } });
       child.on('error', reject);
     });
+    const health = async () => (await fetch(`http://127.0.0.1:${port}/v1/health`)).json();
+    assert.equal((await health()).kandev, 'idle');
     const key = JSON.parse(fs.readFileSync(path.join(temp, 'state.json'))).pairingKey;
     const send = (device, auth = key) => fetch(`http://127.0.0.1:${port}/v1/devices`, {
       method: 'POST', headers: { Authorization: `Bearer ${auth}`, 'Content-Type': 'application/json' }, body: JSON.stringify(device),
     });
     const legacy = { id: 'legacy-device-1', endpoint: 'https://example.com/push', p256dh: Buffer.alloc(65).toString('base64url'), auth: Buffer.alloc(16).toString('base64url') };
     assert.equal((await send(legacy)).status, 200);
+    assert.notEqual((await health()).kandev, 'idle');
     const device = { id: 'fcm-device-1', transport: 'fcm', token: 'valid-looking-fcm-token-123', encryption_key: fixture.key };
     assert.equal((await send(device, 'wrong-key')).status, 401);
     assert.equal((await send({ ...device, encryption_key: 'bad' })).status, 400);
@@ -94,6 +98,7 @@ test('relay registration preserves legacy devices and validates FCM configuratio
     assert.equal((await call('POST', `${legacy.id}/presence`, { task_id: 'task-1', ttl: 60 })).status, 200);
     assert.equal((await call('POST', `${device.id}/presence`, { task_id: 'task-1' })).status, 404);
     assert.equal((await call('DELETE', legacy.id)).status, 200);
+    assert.equal((await health()).kandev, 'idle');
     assert.equal((await call('GET', legacy.id)).status, 404);
   } finally {
     const exited = new Promise(resolve => child.on('exit', resolve));

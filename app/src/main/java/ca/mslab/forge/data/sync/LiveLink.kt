@@ -69,12 +69,18 @@ internal class LiveLink(private val scope: CoroutineScope) {
                     socket = transport
                     _state.value = LinkState.Live
                     _connected.tryEmit(if (lostAt == 0L) Long.MAX_VALUE else System.currentTimeMillis() - lostAt)
-                    backoff = 1_000L
+                    val connectedAt = System.nanoTime()
                     coroutineScope {
                         val watcher = launch { combine(watched, focus) { _, _ -> }.collect { sync(transport) } }
                         try { for (event in transport.events) _events.emit(event) }
-                        finally { watcher.cancel() }
+                        finally {
+                            watcher.cancel()
+                            if (System.nanoTime() - connectedAt >= 30_000_000_000L) backoff = 1_000L
+                        }
                     }
+                } catch (_: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    api.routes?.failed(route)
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { api.routes?.failed(route) }
                 finally {

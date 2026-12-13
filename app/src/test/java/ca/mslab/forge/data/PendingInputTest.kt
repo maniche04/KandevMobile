@@ -18,7 +18,8 @@ class PendingInputTest {
             requestsInput = true, turnId = turn, metadata = MessageMetadata(status = status, pendingId = "bundle", requestId = "request",
                 options = listOf(allow, PermissionOption("deny", "Deny", "reject_once")), question = if (type == "clarification_request") q else null, questionTotal = total))
     private fun context(messages: List<ChatMessage> = listOf(message()), turns: List<SessionTurn>? = listOf(turn()), live: Boolean = true,
-        state: String = "WAITING_FOR_INPUT") = InputContext("task", AgentSession("s", state = state), messages, turns, live)
+        state: String = "WAITING_FOR_INPUT", pendingAction: String? = null) =
+        InputContext("task", AgentSession("s", state = state, pendingAction = pendingAction), messages, turns, live)
     private fun controller(scope: CoroutineScope, snapshot: () -> InputContext, refresh: suspend () -> InputContext = { snapshot() },
         permission: suspend (JsonObject) -> Unit = {}, questions: suspend (String, JsonObject) -> ClarificationResolution = { id, _ ->
             ClarificationResolution(true, true, "answered", ClarificationResponse(id, listOf(QuestionAnswer("q1", listOf("a"))), false))
@@ -39,10 +40,41 @@ class PendingInputTest {
     }
     @Test fun `completed failed unknown-turn and replaced approval requests cannot be actioned`() {
         assertNull(context(turns = null).pending())
-        assertNull(context(turns = listOf(turn(completed = time))).pending())
+        assertNull(context(listOf(message(type="permission_request")), turns = listOf(turn(completed = time))).pending())
         assertNull(context(state = "FAILED").pending())
+        assertNull(context(state = "COMPLETED").pending())
+        assertNull(context(state = "CANCELLED").pending())
         assertNull(context(listOf(message(type="permission_request"), message("new",type="permission_request",status="approved"))).pending())
         assertNull(context(listOf(message(type="permission_request").copy(metadata=MessageMetadata(pendingId="p")))).pending())
+    }
+    @Test fun `clarifications on the newest completed durable turn remain answerable while waiting for input`() {
+        val q1 = message("m1", turn = "done", total = 2, q = question.copy(id = "q1"))
+        val q2 = message("m2", turn = "done", total = 2, q = question.copy(id = "q2"))
+            .let { it.copy(metadata = it.metadata!!.copy(questionIndex = 1, agentDisconnected = true)) }
+        val completed = turn("done", started = time, completed = "2026-10-30T01:05:00Z")
+        val pending = context(listOf(q1, q2), listOf(completed), state = "WAITING_FOR_INPUT").pending() as PendingInput.Questions
+        assertTrue(pending.complete)
+        assertEquals(listOf("q1", "q2"), pending.questions.map { it.id })
+    }
+    @Test fun `newer durable turn supersedes older pending clarifications even when detached`() {
+        val oldDetached = message("m1", turn = "t1").let { it.copy(metadata = it.metadata!!.copy(agentDisconnected = true)) }
+        val t1 = turn("t1", started = "2026-10-30T01:00:00Z", completed = "2026-10-30T01:01:00Z")
+        val t2Completed = turn("t2", started = "2026-10-30T01:02:00Z", completed = "2026-10-30T01:03:00Z")
+        val t2Open = turn("t2-open", started = "2026-10-29T00:00:00Z", completed = null)
+        assertNull(context(listOf(oldDetached), listOf(t1, t2Completed)).pending())
+        assertNull(context(listOf(oldDetached), listOf(t1, t2Open)).pending())
+    }
+    @Test fun `autopilot parent questions are ignored by human clarification controls`() {
+        val parentQ = message().let { it.copy(metadata = it.metadata!!.copy(parentQuestion = true)) }
+        assertNull(context(listOf(parentQ)).pending())
+    }
+    @Test fun `pending action fallback surfaces clarification only while turn history is unavailable`() {
+        val old = message("m1", turn = "t1").copy(createdAt = "2026-10-30T01:00:00Z")
+        val newer = ChatMessage("m2", "s", "agent", "Done", "message", "2026-10-30T01:01:00Z", turnId = "t2")
+        assertNotNull(context(listOf(old), turns = null, pendingAction = "clarification").pending())
+        assertNull(context(listOf(old, newer), turns = null, pendingAction = "clarification").pending())
+        assertNull(context(listOf(old), turns = emptyList(), pendingAction = "clarification").pending())
+        assertNull(context(listOf(old), turns = null, pendingAction = null).pending())
     }
     @Test fun `question bundle remains incomplete until every sibling arrives`() {
         val one = message(total=2)

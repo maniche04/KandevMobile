@@ -219,6 +219,7 @@ data class MessageMetadata(val title: String? = null, val status: String? = null
     @SerialName("question_index") val questionIndex: Int? = null,
     @SerialName("question_total") val questionTotal: Int? = null,
     @SerialName("agent_disconnected") val agentDisconnected: Boolean = false,
+    @SerialName("parent_question") val parentQuestion: Boolean = false,
     val context: String? = null, val response: QuestionAnswer? = null,
     val attachments: List<MessageAttachment> = emptyList(),
     @SerialName("tool_call_id") val toolCallId: String? = null,

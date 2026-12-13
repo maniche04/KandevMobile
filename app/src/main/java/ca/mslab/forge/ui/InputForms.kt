@@ -21,10 +21,11 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.*
 import ca.mslab.forge.ui.theme.ForgeTheme
 
-/** The pending request, once it has stayed open past provider auto-approval (most settle within a second). */
+/** The pending request, once it has stayed open past provider auto-approval (questions never auto-approve). */
 @Composable
 internal fun settledPending(model: ConnectionViewModel): PendingInput? {
     val pending = model.inputs.pending
+    if (pending is PendingInput.Questions) return pending
     var settled by remember(pending?.key) { mutableStateOf(false) }
     LaunchedEffect(pending?.key) { if (pending != null) { kotlinx.coroutines.delay(2_500); settled = true } }
     return pending?.takeIf { settled }

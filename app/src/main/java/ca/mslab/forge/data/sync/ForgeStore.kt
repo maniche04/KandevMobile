@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.*
@@ -50,8 +52,13 @@ internal class ForgeStore(
     private val api: KandevApi,
 ) {
     private val dao = db.dao()
+    private val taskReads = Semaphore(4)
     private val refetch = ConcurrentHashMap<String, Job>()
     private val refreshLock = Mutex()
+    private var lastRefresh: String? = null
+    private var lastFullRefresh: String? = null
+    private var refreshedAt = 0L
+    private var fullRefreshedAt = 0L
     private val prefetched = ConcurrentHashMap<String, Long>()
 
     // Reads -------------------------------------------------------------------------------------
@@ -87,7 +94,22 @@ internal class ForgeStore(
      * Tasks, workflow steps and repositories for one workspace, fetched in parallel. [structure] false
      * refreshes only the task list: workflows, steps and repositories rarely change during a brief drop.
      */
-    suspend fun refreshWorkspace(workspaceId: String, structure: Boolean = true) = refreshLock.withLock {
+    suspend fun refreshWorkspace(workspaceId: String, structure: Boolean = true) {
+        val requested = System.nanoTime()
+        refreshLock.withLock {
+            if (lastFullRefresh == workspaceId && fullRefreshedAt >= requested ||
+                !structure && lastRefresh == workspaceId && refreshedAt >= requested) return
+            readWorkspace(workspaceId, structure)
+            lastRefresh = workspaceId
+            refreshedAt = System.nanoTime()
+            if (structure) {
+                lastFullRefresh = workspaceId
+                fullRefreshedAt = refreshedAt
+            }
+        }
+    }
+
+    private suspend fun readWorkspace(workspaceId: String, structure: Boolean) {
         coroutineScope {
             val tasks = async { allTasks(workspaceId) }
             if (!structure) { dao.replaceTasks(workspaceId, tasks.await().map { it.toRow(workspaceId) }); return@coroutineScope }
@@ -139,7 +161,7 @@ internal class ForgeStore(
             for (attempt in 0 until 3) {
                 val done = runCatching {
                     val existing = dao.task(taskId)
-                    val fresh = api.getTask(taskId)
+                    val fresh = taskReads.withPermit { api.getTask(taskId) }
                     // New tasks are inserted too; their workspace comes from the server row.
                     val workspace = existing?.workspaceId ?: fresh.workspaceId.takeIf { it.isNotBlank() } ?: return@runCatching
                     keep(fresh, workspace)
@@ -147,7 +169,7 @@ internal class ForgeStore(
                 if (done) break
                 delay(2_000L shl attempt)
             }
-            refetch.remove(taskId)
+            refetch.remove(taskId, coroutineContext.job)
         }
     }
 
@@ -195,6 +217,7 @@ internal class ForgeStore(
         val hot = rows.filter { it.running || it.pendingAction != null } +
             rows.sortedByDescending { it.lastActivity }.take(limit)
         for (row in hot.distinctBy { it.id }.take(limit + 4)) {
+            currentCoroutineContext().ensureActive()
             val task = row.toTask() ?: continue
             val sessionId = task.primarySessionId ?: continue
             // Remembered across restarts through the saved conversation's sync time.

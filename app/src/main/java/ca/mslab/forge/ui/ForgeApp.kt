@@ -96,15 +96,28 @@ fun ForgeApp(model: ConnectionViewModel = viewModel()) {
     }
     // Ask for notification permission once, after the first successful connection.
     val prefs = remember { context.getSharedPreferences("forge-ui", android.content.Context.MODE_PRIVATE) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    var asking by rememberSaveable { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        asking = false
+    }
     LaunchedEffect(screen) {
         if (screen == Screen.Tasks && android.os.Build.VERSION.SDK_INT >= 33 && !AgentNotifications.canPost(context) &&
             !prefs.getBoolean("asked_notifications", false)) {
             prefs.edit().putBoolean("asked_notifications", true).apply()
+            asking = true
             permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
     }
     BackHandler(enabled = screen == Screen.Task, onBack = model::back)
+    LaunchedEffect(screen, asking, model.pendingSetup) {
+        if (screen == Screen.Tasks && !asking && model.pendingSetup != null) model.finishSetup()
+    }
+    model.setupNotice?.let { message ->
+        AlertDialog(onDismissRequest = { model.setupNotice = null }, title = { Text("Phone setup") },
+            text = { Text(message) }, confirmButton = {
+                TextButton(onClick = { model.setupNotice = null }) { Text("Close") }
+            })
+    }
     BackHandler(enabled = screen == Screen.Settings) { settingsOpen = false }
     val dark = ForgeTheme.isDark
     val agentIcon = remember(model, dark) { { id: String? -> model.agentIcon(id, dark) } }
@@ -128,7 +141,7 @@ fun ForgeApp(model: ConnectionViewModel = viewModel()) {
                         serverUrl = model.serverUrl, token = model.token,
                         busy = model.busy, error = model.error,
                         onServerChange = model::editServer, onTokenChange = model::editToken,
-                        onConnect = model::connect, onRemoteApproved = model::connectRemote,
+                        onConnect = model::connect, onRemoteApproved = model::connectRemote, onSetup = model::acceptSetup,
                     )
                     Screen.Task -> TaskConversationScreen(model)
                     Screen.Settings -> SettingsScreen(model, onClose = { settingsOpen = false })
@@ -177,6 +190,7 @@ private fun ConnectionForm(
     serverUrl: String, token: String, busy: Boolean, error: String?,
     onServerChange: (String) -> Unit, onTokenChange: (String) -> Unit, onConnect: () -> Unit,
     onRemoteApproved: (ca.mslab.forge.security.RemoteEnrollment) -> Unit = {},
+    onSetup: (ca.mslab.forge.security.PhoneSetup, Boolean) -> Unit = { _, _ -> },
 ) {
     var showToken by rememberSaveable { mutableStateOf(false) }
     LazyColumn(
@@ -200,7 +214,7 @@ private fun ConnectionForm(
                 Tag("Terminal", Icons.Rounded.Terminal)
             }
         }
-        item { RemoteAccessSettings(onRemoteApproved) }
+        item { ReceivePhoneSetup(busy, onSetup) }
         item {
             VeiledPanel(
                 modifier = Modifier.fillMaxWidth(),
@@ -254,6 +268,7 @@ private fun ConnectionForm(
                 }
             }
         }
+        item { RemoteAccessSettings(onRemoteApproved) }
         item {
             InfoNotice("Saved securely on this device with Android Keystore. Disconnect from Settings to forget it.",
                 icon = Icons.Rounded.Lock)

@@ -193,15 +193,15 @@ internal fun markdownBlocks(content: String): List<MarkdownBlock> {
 }
 
 @Composable
-internal fun MarkdownText(content: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
+internal fun MarkdownText(content: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, selectable: Boolean = true) {
     val blocks = remember(content) { markdownBlocks(content) }
-    if (blocks.size == 1 && blocks[0] is MarkdownBlock.Prose) { ProseText(content, modifier, maxLines); return }
+    if (blocks.size == 1 && blocks[0] is MarkdownBlock.Prose) { ProseText(content, modifier, maxLines, selectable); return }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Collapsed long messages show their opening prose only.
         val shown = if (maxLines == Int.MAX_VALUE) blocks else blocks.take(1)
         shown.forEach { block ->
             when (block) {
-                is MarkdownBlock.Prose -> ProseText(block.text, Modifier.fillMaxWidth(), maxLines)
+                is MarkdownBlock.Prose -> ProseText(block.text, Modifier.fillMaxWidth(), maxLines, selectable)
                 is MarkdownBlock.Table -> MarkdownTable(block)
             }
         }
@@ -261,7 +261,7 @@ private fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedString
 }
 
 @Composable
-private fun ProseText(content: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
+private fun ProseText(content: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, selectable: Boolean = true) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val renderer = LocalMarkdown.current
@@ -297,19 +297,21 @@ private fun ProseText(content: String, modifier: Modifier = Modifier, maxLines: 
         val spanned = renderer.render(content, codeBg, codeFg, blockBg, codeSizePx, ruleColor)
         value = if (opener == null) spanned else withContext(Dispatchers.Default) { withFileLinks(spanned, opener, linkColor) }
     }
-    AndroidView(modifier = modifier, factory = {
-        TextView(context).apply {
-            typeface = resolvedTypeface
-            textSize = replySizeSp
-            setLineSpacing(0f, if (reading) 1.36f else 1.26f)
-            setTextIsSelectable(true)
-            movementMethod = LinkMovementMethod.getInstance()
-        }
-    }, update = {
-        it.typeface = resolvedTypeface
-        it.textSize = replySizeSp
-        it.setLineSpacing(0f, if (reading) 1.36f else 1.26f)
-        it.setTextColor(color); it.setLinkTextColor(linkColor); it.maxLines = maxLines
-        if (it.text !== rendered) it.text = rendered
-    })
+    key(selectable) {
+        AndroidView(modifier = modifier, factory = {
+            TextView(context).apply {
+                typeface = resolvedTypeface
+                textSize = replySizeSp
+                setLineSpacing(0f, if (reading) 1.36f else 1.26f)
+                setTextIsSelectable(selectable)
+                if (selectable) movementMethod = LinkMovementMethod.getInstance()
+            }
+        }, update = {
+            it.typeface = resolvedTypeface
+            it.textSize = replySizeSp
+            it.setLineSpacing(0f, if (reading) 1.36f else 1.26f)
+            it.setTextColor(color); it.setLinkTextColor(linkColor); it.maxLines = maxLines
+            if (it.text !== rendered) it.text = rendered
+        })
+    }
 }

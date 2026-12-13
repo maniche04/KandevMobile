@@ -53,4 +53,15 @@ class InputApiTest {
         val turns=KandevApi(server.url("/").toString()).listTurns("s")
         assertNull(turns.single().completedAt);assertEquals("/api/v1/task-sessions/s/turns",server.takeRequest().path)
     }
+    @Test fun `clarification response tolerates Go omitempty on false rejected and empty answers`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"success":true,"claimed":true,"status":"answered","response":{"pending_id":"p1","answers":[{"question_id":"q1","selected_options":["a"]}]}}"""))
+        server.enqueue(MockResponse().setBody("""{"success":true,"claimed":true,"status":"rejected","response":{"pending_id":"p2","rejected":true,"reject_reason":"skip"}}"""))
+        val api = KandevApi(server.url("/").toString())
+        val answered = api.answerQuestions("p1", body)
+        assertFalse(answered.response.rejected)
+        assertEquals(listOf("a"), answered.response.answers.single().selected)
+        val rejected = api.answerQuestions("p2", body)
+        assertTrue(rejected.response.rejected)
+        assertTrue(rejected.response.answers.isEmpty())
+    }
 }
