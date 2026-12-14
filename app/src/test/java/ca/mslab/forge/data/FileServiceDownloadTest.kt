@@ -41,8 +41,10 @@ class FileServiceDownloadTest {
                 assertEquals("Bearer token-1", request.getHeader("Authorization"))
                 assertEquals("s1", request.requestUrl!!.pathSegments[3])
                 assertEquals("build/app.apk", request.requestUrl!!.queryParameter("path"))
+                // First answer promises every byte but closes cleanly after half: a deterministic dropped transfer.
                 val range = request.getHeader("Range") ?: return MockResponse().addHeader("ETag", "\"v1\"")
-                    .setBody(Buffer().write(bytes)).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
+                    .setBody(Buffer().write(bytes, 0, bytes.size / 2)).setHeader("Content-Length", bytes.size)
+                    .setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)
                 assertEquals("\"v1\"", request.getHeader("If-Range"))
                 cut = range.removePrefix("bytes=").removeSuffix("-").toLong()
                 return MockResponse().setResponseCode(206).addHeader("ETag", "\"v1\"")
@@ -54,7 +56,7 @@ class FileServiceDownloadTest {
         val service = FileService(server.url("/forge-files/v1/"), KandevApi.defaultClient, "token-1")
         var reported = 0L
         val file = api.downloadWorkspaceFile(service, "s1", "build/app.apk", File(directory, "app.apk")) { done, _ -> reported = done }
-        assertTrue("expected a resumed request", cut in 1 until bytes.size)
+        assertEquals(bytes.size / 2L, cut)
         assertArrayEquals(bytes, file.readBytes())
         assertEquals(bytes.size.toLong(), reported)
         assertEquals(listOf("app.apk"), directory.list()!!.toList()) // no partial files left behind
