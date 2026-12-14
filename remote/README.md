@@ -175,3 +175,30 @@ Manual Local / Tailscale / Cloudflare modes constrain selection to the selected 
 The connection indicator shows the active route. Offline mode continues showing cached data;
 FCM remains enabled throughout. If the pinned workspace is removed, reconnect/re-pair the
 profile to establish a new server anchor before using automatic alternate routes.
+
+## Large file downloads
+
+Kandev's `workspace.file.get` refuses files over 10 MB and sends each file as one WebSocket
+message, so videos, APKs and other build outputs cannot be downloaded through it. The optional
+`forge-files` service streams workspace files of any size, with Range resume:
+
+- Read only (GET/HEAD), no directory listings.
+- Admits a request only if Kandev accepts the same credentials (a cached `GET /api/v1/workspaces` probe).
+- Session-relative paths resolve against the session's folder, read from Kandev's database in
+  read-only mode. If that lookup fails, for example after a Kandev schema change, downloads fail
+  closed and the app falls back to Kandev's 10 MB path.
+- Every path is resolved through symlinks and must stay inside `FORGE_FILES_ROOTS`
+  (colon-separated; default `~/projects:~/.kandev/tasks`).
+
+```sh
+install -m 600 /dev/null "$HOME/.forge/files.env"
+# Optional, for direct LAN/Tailscale routes: FORGE_FILES_LISTEN=127.0.0.1,<this host's private address>
+cp remote/forge-files.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now forge-files.service
+systemctl --user restart forge-remote.service   # picks up the /forge-files/v1/ gateway route
+```
+
+Forge first tries `/forge-files/v1/` on the connected address (served through the gateway),
+then port 38433 on the same host. It recognizes the service by its `X-Forge-Files` header and
+otherwise uses Kandev's built-in reader. Only expose the port where Kandev itself is reachable:
+it serves everything under the roots to anyone Kandev admits.

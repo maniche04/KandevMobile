@@ -371,33 +371,40 @@ private fun FilesPanel(model: WorkspaceController) {
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val source = model.pendingDownload
         model.pendingDownload = null
-        if (uri != null && source != null) scope.launch {
+        if (source == null) return@rememberLauncherForActivityResult
+        if (uri == null) { source.delete(); return@rememberLauncherForActivityResult }
+        scope.launch {
             downloading = true
             val success = runCatching {
                 withContext(Dispatchers.IO) {
-                    val bytes = fileBytes(source)
-                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+                    source.inputStream().use { input ->
+                        requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { input.copyTo(it, 256 * 1024) }
+                    }
                 }
             }.isSuccess
+            source.delete()
             downloading = false
             Toast.makeText(context, if (success) "File saved." else "Could not save this file. Try again.", Toast.LENGTH_LONG).show()
         }
     }
-    val download: (String) -> Unit = { path ->
+    val download: (String, Long?) -> Unit = { path, size ->
         scope.launch {
             downloading = true
             try {
-                model.pendingDownload = model.fileForDownload(path)
+                model.pendingDownload = model.downloadToCache(path, java.io.File(context.cacheDir, "downloads"), size)
                 save.launch(path.substringAfterLast('/'))
             } catch (e: Exception) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                Toast.makeText(context, "Could not download this file. Reconnect and try again.", Toast.LENGTH_LONG).show()
+                val reason = (e as? ca.mslab.forge.data.DownloadFailed)?.message
+                    ?: if (model.connected) "Could not download this file. Try again." else "Could not download this file. Reconnect and try again."
+                Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
             } finally { downloading = false }
         }
     }
     val file = model.file
     if (file != null) {
         Column(Modifier.fillMaxSize()) {
+            DownloadProgress(model.downloadProgress)
             Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = model::closeFile, enabled = !model.fileSaving) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, if (model.returnsToChat) "Back to chat" else "Files")
@@ -413,7 +420,7 @@ private fun FilesPanel(model: WorkspaceController) {
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                IconButton(onClick = { download(file.path) }, enabled = !downloading) {
+                IconButton(onClick = { download(file.path, file.size.takeIf { it > 0 }) }, enabled = !downloading) {
                     Icon(Icons.Rounded.Download, "Download file")
                 }
                 if (model.fileDraft == null && !file.binary && !file.path.startsWith('/') && !file.path.startsWith("~/")) IconButton(onClick = model::editFile,
@@ -463,6 +470,7 @@ private fun FilesPanel(model: WorkspaceController) {
     }
     val tree = model.tree
     Column(Modifier.fillMaxSize()) {
+        DownloadProgress(model.downloadProgress)
         Breadcrumbs(model.directory, model::enterDirectory)
         LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (model.directory.isNotBlank()) item(key = "..") {
@@ -480,11 +488,22 @@ private fun FilesPanel(model: WorkspaceController) {
                 FileRow(if (node.directory) Icons.Rounded.Folder else fileIcon(node.name), node.name,
                     if (node.directory) null else fileSize(node.size),
                     if (node.directory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    onDownload = if (node.directory) null else ({ download(node.path) }), downloadEnabled = !downloading) {
+                    onDownload = if (node.directory) null else ({ download(node.path, node.size.takeIf { it > 0 }) }), downloadEnabled = !downloading) {
                     if (node.directory) model.enterDirectory(node.path) else model.openFile(node.path)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadProgress(progress: Pair<Long, Long>?) {
+    val (done, total) = progress ?: return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        if (total > 0) LinearProgressIndicator(progress = { (done.toFloat() / total).coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
+        else LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text(if (total > 0) "Downloading · ${fileSize(done)} of ${fileSize(total)}" else "Downloading · ${fileSize(done)}",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

@@ -14,6 +14,10 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.Call
@@ -56,6 +60,16 @@ internal data class WorkspaceList(val workspaces: List<Workspace>, val total: In
 
 @Serializable
 data class ConnectionSnapshot(val server: SystemInfo, val workspaces: List<Workspace>)
+
+/** A download failure whose message is safe and specific enough to show as-is. */
+internal class DownloadFailed(message: String) : IOException(message)
+
+/** Where and how to reach the optional forge-files service. */
+internal class FileService(val base: HttpUrl, val client: OkHttpClient, private val token: String) {
+    // Advisory: a missing or failing optional service must never mark the Kandev route unhealthy.
+    fun request(url: HttpUrl): Request.Builder = Request.Builder().url(url).tag(Advisory::class.java, Advisory)
+        .apply { if (token.isNotBlank()) header("Authorization", "Bearer ${token.trim()}") }
+}
 
 open class KandevApiException(message: String, val code: String? = null) : IOException(message)
 
@@ -294,6 +308,104 @@ class KandevApi(
         })
     }
 
+    /**
+     * The optional forge-files service (remote/files.mjs) streams workspace files of any size; Kandev's own
+     * reader stops at 10 MB. It is tried on the connected address (served through the remote gateway), then
+     * on [FILES_PORT] of a plain-HTTP direct route. Null when neither answers with the service's marker.
+     */
+    internal suspend fun workspaceFileService(): FileService? {
+        // Most servers do not run the service; remember that briefly so each download skips the probes.
+        val route = routes?.let { runCatching { it.select() }.getOrNull() }
+        val key = route?.url?.toString() ?: baseUrl.toString()
+        noFileService?.let { (where, until) -> if (where == key && System.currentTimeMillis() < until) return null }
+        return findFileService(route).also { if (it == null) noFileService = key to System.currentTimeMillis() + 10 * 60_000 }
+    }
+    @Volatile private var noFileService: Pair<String, Long>? = null
+
+    private suspend fun findFileService(route: ca.mslab.forge.data.routing.ServerRoute?): FileService? {
+        val sameOrigin = FileService(baseUrl.newBuilder().encodedPath(FILES_PREFIX).build(), client, token)
+        if (probeFiles(sameOrigin)) return sameOrigin
+        val physical = route?.url ?: baseUrl
+        if (physical.scheme != "http" || route?.access != null || physical.port == FILES_PORT) return null
+        val direct = FileService(physical.newBuilder().port(FILES_PORT).encodedPath(FILES_PREFIX).build(),
+            defaultClient, route?.token ?: token)
+        return direct.takeIf { probeFiles(it) }
+    }
+
+    private suspend fun probeFiles(service: FileService): Boolean = try {
+        val probe = service.client.newBuilder().connectTimeout(3, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false).build()
+        val request = service.request(service.base.newBuilder().addPathSegment("ping").build()).build()
+        withContext(Dispatchers.IO) { cancellable(probe.newCall(request)) { it.execute().use { r -> r.isSuccessful && r.header("X-Forge-Files") == "1" } } }
+    } catch (e: IOException) { false }
+
+    /** Streams one workspace file into [destination], resuming with HTTP ranges after a dropped connection. */
+    internal suspend fun downloadWorkspaceFile(service: FileService, sessionId: String, path: String, destination: File,
+                                               progress: (Long, Long) -> Unit = { _, _ -> }): File = withContext(Dispatchers.IO) {
+        val url = service.base.newBuilder().addPathSegment("session").addPathSegment(sessionId).addQueryParameter("path", path).build()
+        val transfer = service.client.newBuilder().callTimeout(0, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false).build()
+        destination.parentFile?.mkdirs()
+        val scratch = File.createTempFile("download-", ".part", destination.parentFile)
+        try {
+            var etag: String? = null
+            var total = -1L
+            var failures = 0
+            scratch.outputStream().use { output ->
+                while (true) {
+                    val written = scratch.length()
+                    if (total >= 0 && written == total) break
+                    val request = service.request(url).apply {
+                        if (written > 0 && etag != null) { header("Range", "bytes=$written-"); header("If-Range", etag!!) }
+                    }.build()
+                    try {
+                        cancellable(transfer.newCall(request)) { call -> call.execute().use { response ->
+                            when {
+                                response.code == 404 -> throw DownloadFailed("This file no longer exists on the server.")
+                                response.code == 401 || response.code == 403 -> throw DownloadFailed("The server refused this download. Reconnect and try again.")
+                                response.code == 206 && written > 0 -> Unit
+                                response.code == 200 -> { if (written > 0) { output.channel.truncate(0); output.channel.position(0) } }
+                                else -> throw IOException("Download returned HTTP ${response.code}")
+                            }
+                            etag = response.header("ETag")
+                            val body = response.body ?: throw IOException("Empty download")
+                            val start = if (response.code == 206) written else 0L
+                            total = if (body.contentLength() >= 0) start + body.contentLength() else -1L
+                            if (total > MAX_DOWNLOAD_BYTES) throw DownloadFailed("This file is too large to download to the phone.")
+                            var done = start
+                            body.byteStream().use { source ->
+                                val buffer = ByteArray(256 * 1024)
+                                while (true) {
+                                    val count = source.read(buffer); if (count < 0) break
+                                    output.write(buffer, 0, count); done += count
+                                    if (done > MAX_DOWNLOAD_BYTES) throw DownloadFailed("This file is too large to download to the phone.")
+                                    progress(done, total)
+                                }
+                            }
+                            output.flush()
+                            if (total < 0) total = done
+                        } }
+                    } catch (e: DownloadFailed) { throw e
+                    } catch (e: IOException) {
+                        currentCoroutineContext().ensureActive()
+                        // Resume where the stream broke; give up after repeated failures without progress.
+                        if (scratch.length() > written) failures = 0
+                        if (++failures > 4) throw e
+                        delay(500L * failures)
+                    }
+                }
+            }
+            check(total < 0 || scratch.length() == total) { "Incomplete download" }
+            Files.move(scratch.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            destination
+        } finally { scratch.delete() }
+    }
+
+    private suspend fun <T> cancellable(call: Call, block: (Call) -> T): T {
+        val handle = currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
+        try { return block(call) } finally { handle?.dispose() }
+    }
+
     private fun authenticated(path: String) = Request.Builder().url(baseUrl.newBuilder().encodedPath(path).build())
         .apply { if (token.isNotBlank()) header("Authorization", "Bearer ${token.trim()}") }
     private fun attachmentClient(retry: Boolean) = client.newBuilder().retryOnConnectionFailure(retry)
@@ -400,6 +512,9 @@ class KandevApi(
     }
 
     companion object {
+        internal const val FILES_PREFIX = "/forge-files/v1/"
+        internal const val FILES_PORT = 38433
+        internal const val MAX_DOWNLOAD_BYTES = 4L * 1024 * 1024 * 1024
         // Never forward a bearer credential through a redirect to a different origin.
         internal val defaultClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)

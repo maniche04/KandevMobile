@@ -10,6 +10,9 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.*
 
 /** Panel requests are lazy, scoped to the selected session, and cache-first. */
+/** Kandev's workspace.file.get refuses larger files. */
+internal const val KANDEV_FILE_LIMIT = 10L * 1024 * 1024
+
 internal class WorkspaceController(
     private val scope: CoroutineScope,
     private val request: suspend (String, JsonObject) -> JsonObject,
@@ -29,8 +32,10 @@ internal class WorkspaceController(
     var savedAt by mutableStateOf<Long?>(null); private set
     var connected by mutableStateOf(false); private set
     var fileDraft by mutableStateOf<String?>(null); private set
-    // Retain the selected bytes while Android's save picker recreates the activity.
-    var pendingDownload: WorkspaceFile? = null
+    // Retain the downloaded file while Android's save picker recreates the activity.
+    var pendingDownload: java.io.File? = null
+    /** Bytes received and total (-1 when unknown) for the running download; null when idle. */
+    var downloadProgress by mutableStateOf<Pair<Long, Long>?>(null); private set
     var fileSaving by mutableStateOf(false); private set
     /** The open file was tapped in the conversation: closing it goes back to the chat, not the file tree. */
     var returnsToChat by mutableStateOf(false); private set
@@ -53,7 +58,7 @@ internal class WorkspaceController(
         job?.cancel(); invalidation?.cancel(); generation++
         taskId = task; session = selected; tab = WorkspaceTab.Chat; returnsToChat = false
         connected = false; busy = false; error = null; savedAt = null
-        pendingDownload = null
+        pendingDownload?.delete(); pendingDownload = null
         plan = null; tree = null; file = null; directory = ""; fileDraft = null
         changes = ChangesSnapshot(); selectedDiff = null; terminals = emptyList(); loaded.clear(); trees.clear()
         planDraft = null; planBase = null; gitNotice = null
@@ -248,6 +253,30 @@ internal class WorkspaceController(
             } finally { if (generation == current) busy = false }
         }
     }
+    /**
+     * Download into [directory] for the save picker. The forge-files service streams any size and does not
+     * depend on the live socket; without it, Kandev's own reader serves files up to its 10 MB limit.
+     * [knownSize] comes from the file tree and lets an oversized file fail with a clear reason.
+     */
+    suspend fun downloadToCache(path: String, directory: java.io.File, knownSize: Long? = null): java.io.File {
+        val selected = session ?: throw IOException("No session selected")
+        directory.listFiles()?.forEach { it.delete() } // one download at a time; drop abandoned copies
+        val target = java.io.File(directory, path.substringAfterLast('/').ifBlank { "download" }.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+        downloadProgress = 0L to (knownSize ?: -1L)
+        try {
+            val connection = api()
+            val service = connection?.let { runCatching { it.workspaceFileService() }.getOrNull() }
+            if (connection != null && service != null) {
+                return connection.downloadWorkspaceFile(service, selected.id, path, target) { done, total -> downloadProgress = done to total }
+            }
+            if (knownSize != null && knownSize > KANDEV_FILE_LIMIT) throw DownloadFailed(
+                "This file is ${knownSize / (1024 * 1024)} MB. Kandev only sends files up to 10 MB; install the forge-files service on the server to download larger files.")
+            val file = fileForDownload(path)
+            withContext(Dispatchers.IO) { target.writeBytes(fileBytes(file)) }
+            return target
+        } finally { downloadProgress = null }
+    }
+
     /** Read independently of panel navigation so downloading does not open or close a file. */
     suspend fun fileForDownload(path: String): WorkspaceFile {
         val selected = session ?: throw IOException("No session selected")

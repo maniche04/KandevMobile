@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import net from 'node:net';
+import http from 'node:http';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { authorized, allowedPath, gateway } from './gateway.mjs';
 const token = 'a'.repeat(43);
 const device = { token_sha256: createHash('sha256').update(token).digest('hex'), expires: Date.now() + 60000 };
@@ -88,6 +92,34 @@ test('a configured origin receives HTTP and WebSocket traffic with scoped header
   } finally {
     await new Promise(resolve => server.close(resolve));
     await new Promise(resolve => origin.close(resolve));
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('file downloads are read-only and routed to the file server', async () => {
+  const route = '/forge-files/v1/session/abc?path=build/app.apk';
+  assert(allowedPath(route, 'GET')); assert(allowedPath(route, 'HEAD'));
+  assert(!allowedPath(route, 'POST')); assert(!allowedPath('/forge-files/v1/../api', 'GET'));
+  const directory = mkdtempSync(join(tmpdir(), 'forge-gateway-files-'));
+  const token = 'b'.repeat(43);
+  const state = join(directory, 'devices.json');
+  writeFileSync(state, JSON.stringify({ devices: [{ token_sha256: createHash('sha256').update(token).digest('hex'), expires: Date.now() + 60000 }] }));
+  const hits = [];
+  const serve = name => http.createServer((req, res) => { hits.push([name, req.url, req.headers.authorization]); res.end(name); }).listen(0, '127.0.0.1');
+  const origin = serve('kandev'); const files = serve('files');
+  await Promise.all([origin, files].map(s => new Promise(resolve => s.on('listening', resolve))));
+  const server = gateway(state, `http://127.0.0.1:${origin.address().port}`, `http://127.0.0.1:${files.address().port}`).listen(0, '127.0.0.1');
+  await new Promise(resolve => server.on('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    assert.equal((await fetch(`${base}${route}`)).status, 401);
+    const response = await fetch(`${base}${route}`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(await response.text(), 'files');
+    assert.equal(await (await fetch(`${base}/api/v1/system/info`, { headers: { Authorization: `Bearer ${token}` } })).text(), 'kandev');
+    assert.deepEqual(hits.map(h => h.slice(0, 2)), [['files', route], ['kandev', '/api/v1/system/info']]);
+    assert.equal(hits[0][2], undefined); // the device token never reaches the file server
+  } finally {
+    for (const s of [server, origin, files]) await new Promise(resolve => s.close(resolve));
     rmSync(directory, { recursive: true, force: true });
   }
 });

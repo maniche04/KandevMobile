@@ -1,0 +1,18 @@
+[Unit]
+Description=Forge read-only workspace file downloads
+After=network-online.target kandev.service
+Wants=network-online.target
+
+[Service]
+# Node.js 22.13+ (node:sqlite). Set FORGE_FILES_LISTEN=127.0.0.1,<LAN address> in the env file for direct LAN use.
+ExecStart=/usr/bin/node %h/projects/KandevMobile/remote/files.mjs
+EnvironmentFile=-%h/.forge/files.env
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+
+[Install]
+WantedBy=default.target

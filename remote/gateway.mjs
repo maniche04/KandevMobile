@@ -12,12 +12,15 @@ export function authorized(request, state) {
 }
 // Read-only plugin telemetry the app shows above the task list; every other plugin route stays private.
 const PLUGIN_READS = new Set(['/api/plugins/kandev-provider-usage/webhooks/providers']);
+// Read-only workspace downloads (remote/files.mjs), which can stream files larger than Kandev's 10 MB RPC.
+const FILES_PREFIX = '/forge-files/v1/';
 export function allowedPath(url, method = 'GET') {
   // Reject ambiguous paths and leave administrative/internal listeners private.
   if (!url || !url.startsWith('/') || /[\\\x00-\x20]/.test(url)) return false;
   const path = url.split('?')[0];
   if (/%(?:2f|5c|2e)/i.test(path) || path.split('/').some(s => s === '..' || s === '.')) return false;
   if (PLUGIN_READS.has(path)) return method === 'GET';
+  if (path.startsWith(FILES_PREFIX)) return method === 'GET' || method === 'HEAD';
   return path === '/ws' || path.startsWith('/api/v1/') || path.startsWith('/terminal/environment/');
 }
 function headers(request, origin) {
@@ -29,8 +32,10 @@ function headers(request, origin) {
   if (process.env.FORGE_ORIGIN_TOKEN_FILE) result.authorization = `Bearer ${readFileSync(process.env.FORGE_ORIGIN_TOKEN_FILE, 'utf8').trim()}`;
   return result;
 }
-export function gateway(stateFile, originUrl = process.env.FORGE_ORIGIN_URL || 'http://127.0.0.1:38429') {
+export function gateway(stateFile, originUrl = process.env.FORGE_ORIGIN_URL || 'http://127.0.0.1:38429',
+  filesUrl = process.env.FORGE_FILES_URL || 'http://127.0.0.1:38433') {
   const origin = new URL(originUrl);
+  const files = new URL(filesUrl);
   if (origin.protocol !== 'http:' || origin.pathname !== '/' || origin.search || origin.hash || origin.username || origin.password) {
     throw new Error('FORGE_ORIGIN_URL must be an HTTP origin without a path or credentials. Use a trusted private link to Kandev.');
   }
@@ -41,7 +46,8 @@ export function gateway(stateFile, originUrl = process.env.FORGE_ORIGIN_URL || '
   };
   const server = http.createServer((req, res) => {
     if (!admit(req)) { res.writeHead(401, { 'Cache-Control': 'no-store' }); res.end('Device authentication required.'); return; }
-    const upstream = http.request({ hostname: origin.hostname, port: originPort, method: req.method, path: req.url, headers: headers(req, origin) }, response => {
+    const target = req.url.startsWith(FILES_PREFIX) ? files : origin;
+    const upstream = http.request({ hostname: target.hostname, port: Number(target.port || 80), method: req.method, path: req.url, headers: headers(req, target) }, response => {
       const h = { ...response.headers, 'Cache-Control': 'no-store' };
       delete h['set-cookie'];
       res.writeHead(response.statusCode, h); response.pipe(res);
