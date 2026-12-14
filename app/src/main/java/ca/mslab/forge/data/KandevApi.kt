@@ -333,8 +333,9 @@ class KandevApi(
     }
 
     private suspend fun probeFiles(service: FileService): Boolean = try {
+        // Reads are safe to retry; retrying also lets OkHttp try the host's other addresses (IPv6 then IPv4).
         val probe = service.client.newBuilder().connectTimeout(3, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(false).build()
+            .retryOnConnectionFailure(true).build()
         val request = service.request(service.base.newBuilder().addPathSegment("ping").build()).build()
         withContext(Dispatchers.IO) { cancellable(probe.newCall(request)) { it.execute().use { r -> r.isSuccessful && r.header("X-Forge-Files") == "1" } } }
     } catch (e: IOException) { false }
@@ -344,7 +345,7 @@ class KandevApi(
                                                progress: (Long, Long) -> Unit = { _, _ -> }): File = withContext(Dispatchers.IO) {
         val url = service.base.newBuilder().addPathSegment("session").addPathSegment(sessionId).addQueryParameter("path", path).build()
         val transfer = service.client.newBuilder().callTimeout(0, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(false).build()
+            .retryOnConnectionFailure(true).build()
         destination.parentFile?.mkdirs()
         val scratch = File.createTempFile("download-", ".part", destination.parentFile)
         try {
