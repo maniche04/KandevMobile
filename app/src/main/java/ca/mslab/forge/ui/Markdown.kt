@@ -287,9 +287,13 @@ private fun ProseText(content: String, modifier: Modifier = Modifier, maxLines: 
             ForgeBodyFace.DmSans -> R.font.dm_sans
             ForgeBodyFace.SpaceGrotesk -> R.font.space_grotesk
             ForgeBodyFace.Hanken -> R.font.hanken_grotesk
+            ForgeBodyFace.SourceSerif -> R.font.source_serif_4
+            ForgeBodyFace.System -> null
         }
     }
-    val resolvedTypeface = remember(context, fontRes) { context.resources.getFont(fontRes) }
+    val resolvedTypeface = remember(context, fontRes) {
+        fontRes?.let { context.resources.getFont(it) } ?: android.graphics.Typeface.SANS_SERIF
+    }
     val rendered by produceState<CharSequence>(
         renderer.cached(content, codeBg, codeFg, codeSizePx) ?: content,
         renderer, content, opener, codeBg, codeFg, codeSizePx,

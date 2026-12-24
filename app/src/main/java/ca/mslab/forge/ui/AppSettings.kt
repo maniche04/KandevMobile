@@ -5,6 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -50,7 +52,7 @@ internal fun AppearanceSummaryRow(onOpen: () -> Unit) {
 
 /**
  * Full Hermes-inspired Appearance screen tailored for Forge:
- * live interactive preview, 4 CIELAB palettes, Light/Dark/System diagonal bar,
+ * live interactive preview, CIELAB palettes, Light/Dark/System diagonal bar,
  * procedural Forge backdrops, prismatic composer edge, typeface & serif replies,
  * 2%-step App & Reply size steppers, density, and reading layout.
  */
@@ -79,7 +81,7 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item(key = "preview") { AppearanceLivePreview() }
+            item(key = "preview") { AppearanceLivePreview(face) }
 
             item(key = "l-colour") { SectionLabel("Colour") }
             item(key = "palettes") {
@@ -101,12 +103,16 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
             item(key = "l-aura") { SectionLabel("Backdrop & Aura") }
             item(key = "backdrop") {
                 SettingsCard {
-                    val styles = ForgeBackdropStyle.entries
-                    ForgeChoiceGroup(
-                        options = styles.map { it.label },
-                        selected = styles.indexOf(backdrop),
-                        onSelect = { i -> haptics.tick(); appearance.chooseBackdrop(styles[i]) },
-                    )
+                    // Preview only the selection so opening Settings needn't decode every full-size engraving.
+                    ForgeBackdrop(Modifier.height(96.dp).clip(AuraShapes.panel), style = backdrop) {}
+                    ForgeBackdropStyle.entries.chunked(2).forEach { pair ->
+                        DiagonalSegmentBar(
+                            options = pair.map { it.label },
+                            selected = pair.indexOf(backdrop),
+                            onSelect = { i -> haptics.tick(); appearance.chooseBackdrop(pair[i]) },
+                            height = 48.dp,
+                        )
+                    }
                     Text(
                         backdrop.detail,
                         style = MaterialTheme.typography.bodySmall,
@@ -134,7 +140,7 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
                     AuraHairline()
                     AppearanceSwitchRow(
                         title = "Serif agent replies",
-                        detail = "Source Serif 4 for long-form agent output; controls stay geometric sans",
+                        detail = "Use Source Serif 4 for replies regardless of the app typeface",
                         checked = serifReplies,
                         onToggle = { haptics.toggle(it); appearance.setSerifReplies(it) },
                     )
@@ -186,7 +192,7 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
 
     if (pickingFace) {
         ModalBottomSheet(onDismissRequest = { pickingFace = false }, shape = AuraShapes.sheet) {
-            Column(Modifier.fillMaxWidth().padding(bottom = 28.dp).selectableGroup()) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp).selectableGroup()) {
                 Text(
                     "Typeface",
                     style = MaterialTheme.typography.titleLarge,
@@ -208,13 +214,13 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(option.label, style = MaterialTheme.typography.titleSmall, fontFamily = option.family)
-                            Text(option.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(option.detail, style = MaterialTheme.typography.bodySmall, fontFamily = option.family, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (chosen) Icon(Icons.Rounded.Check, "Selected", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
                 Text(
-                    "Sora unifies headings and body; other faces pair with Space Grotesk headings.",
+                    "Sora applies to headings and body text. Other faces pair with Space Grotesk headings.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
@@ -226,7 +232,7 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
 
 /** Live architectural preview reflecting every appearance toggle in real time. */
 @Composable
-private fun AppearanceLivePreview() {
+private fun AppearanceLivePreview(face: ForgeBodyFace) {
     val scheme = MaterialTheme.colorScheme
     val status = ForgeTheme.status
     Box(
@@ -265,7 +271,7 @@ private fun AppearanceLivePreview() {
                     PrismaticSpectrumEdge(active = true, height = 2.dp)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Tag("+184 −42", mono = true)
-                        Text("Sora · ${ForgeTheme.state.palette.label}", style = ForgeTheme.mono.meta, color = scheme.onSurfaceVariant)
+                        Text("${face.label} · ${ForgeTheme.state.palette.label}", style = ForgeTheme.mono.meta, color = scheme.onSurfaceVariant)
                     }
                 }
             }

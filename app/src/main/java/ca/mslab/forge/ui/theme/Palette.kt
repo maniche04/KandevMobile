@@ -11,8 +11,8 @@ import kotlin.math.sin
 
 /**
  * Cohesive CIELAB tonal colour families (Settings › Appearance › Colour).
- * Every role derives from one tone map ([ForgeRoleMap]), guaranteeing identical WCAG contrast
- * across Solstice, Obsidian, Nocturne, and Sage in both light and dark modes.
+ * Every role derives from one tone map ([ForgeRoleMap]) with shared contrast targets
+ * across all palettes in both light and dark modes.
  */
 enum class ForgePalette(
     val label: String,
@@ -27,7 +27,11 @@ enum class ForgePalette(
     Solstice("Solstice", "Volcanic charcoal & antique bronze", 58.0, 3.2, 52.0, 38.0, 56.0, 10.0),
     Obsidian("Obsidian", "Matte gallery carbon & brushed silver", 240.0, 1.0, 0.0, 0.0, 240.0, 1.5),
     Nocturne("Nocturne", "Smoky midnight slate & muted sapphire", 262.0, 4.5, 266.0, 28.0, 262.0, 10.0),
-    Sage("Sage", "Mineral pine-slate & calm celadon", 164.0, 3.8, 166.0, 26.0, 164.0, 9.0);
+    Sage("Sage", "Mineral pine-slate & calm celadon", 164.0, 3.8, 166.0, 26.0, 164.0, 9.0),
+    Iris("Iris", "Violet ink & lilac", 304.0, 5.0, 307.0, 43.0, 280.0, 15.0),
+    Lagoon("Lagoon", "Deep teal & sea glass", 213.0, 5.0, 208.0, 35.0, 180.0, 13.0),
+    Rose("Rose", "Plum & dusty pink", 345.0, 4.5, 355.0, 38.0, 328.0, 14.0),
+    Honey("Honey", "Warm clay & golden ochre", 87.0, 5.0, 88.0, 49.0, 65.0, 15.0);
 
     companion object {
         fun of(value: String?): ForgePalette = when (value?.lowercase()) {

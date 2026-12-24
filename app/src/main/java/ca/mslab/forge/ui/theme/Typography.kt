@@ -73,7 +73,9 @@ enum class ForgeBodyFace(val label: String, val detail: String, internal val opt
     SourceSans("Source Sans 3", "Calm, narrow, very readable at length", 1.04f),
     DmSans("DM Sans", "Rounder and friendlier, a touch wider", 1.0f),
     SpaceGrotesk("Space Grotesk", "Editorial tech display character throughout", 1.0f),
-    Hanken("Hanken Grotesk", "Classic Forge neutral grotesk", 1.0f);
+    Hanken("Hanken Grotesk", "Classic Forge neutral grotesk", 1.0f),
+    SourceSerif("Source Serif 4", "Book-style serif for labels and long replies", 1.03f),
+    System("System sans", "The familiar Android sans serif", 1.0f);
 
     internal val family: FontFamily get() = when (this) {
         Sora -> SoraFamily
@@ -81,6 +83,8 @@ enum class ForgeBodyFace(val label: String, val detail: String, internal val opt
         DmSans -> DmSansFamily
         SpaceGrotesk -> SpaceGroteskFamily
         Hanken -> HankenFamily
+        SourceSerif -> SourceSerifFamily
+        System -> FontFamily.SansSerif
     }
 
     companion object {

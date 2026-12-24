@@ -47,6 +47,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -72,7 +74,7 @@ import androidx.compose.ui.unit.dp
 import ca.mslab.forge.R
 
 /**
- * Full-screen Forge monochrome architectural engraving artworks, decoupled from the colour palette
+ * Forge engravings and subtle accents, decoupled from the colour palette
  * so you can pair any colour family with any backdrop.
  */
 enum class ForgeBackdropStyle(val label: String, val detail: String, @DrawableRes val drawable: Int?) {
@@ -80,6 +82,9 @@ enum class ForgeBackdropStyle(val label: String, val detail: String, @DrawableRe
     Scanline("Scanline", "CRT halftone scanline forged wave & targeting reticle", R.drawable.art_forge_scanline),
     Silicon("Silicon", "Engraved processor die & 45° routed bus cathedral", R.drawable.art_forge_silicon),
     Lattice("Lattice", "Multi-depth isometric wireframe megastructure", R.drawable.art_forge_lattice),
+    Halo("Halo", "A soft glow in the upper right corner", null),
+    Orbit("Orbit", "Fine concentric arcs in the upper left corner", null),
+    Dusk("Dusk", "A low band of light along the bottom edge", null),
     Clean("Clean", "Pure tonal canvas without background artwork", null);
 
     companion object {
@@ -154,7 +159,7 @@ fun Modifier.pressScale(interaction: MutableInteractionSource, pressed: Float = 
 }
 
 /**
- * Full-height atmospheric Forge engraving backdrop spanning 100% of the viewport.
+ * Full-screen engravings or a small accent confined to one edge.
  * In Dark mode: monochrome luminous engraving subtly veiled with the palette's tone and provider glow.
  * In Light mode: luminance-inverted ink-on-paper etching so artwork stays crisp on light surfaces.
  */
@@ -215,6 +220,34 @@ fun ForgeBackdrop(
                         ),
                     ),
             )
+        } else if (style != ForgeBackdropStyle.Clean) {
+            val bottom = style == ForgeBackdropStyle.Dusk
+            val opacity = (if (isDark) 0.15f else 0.10f) * (if (chatVeil) 0.65f else 1f)
+            Canvas(
+                Modifier.align(if (bottom) Alignment.BottomCenter else Alignment.TopCenter)
+                    .fillMaxWidth().fillMaxHeight(if (bottom) 0.18f else 0.28f).clipToBounds(),
+            ) {
+                val tint = glow.copy(alpha = opacity)
+                val clear = glow.copy(alpha = 0f)
+                when (style) {
+                    ForgeBackdropStyle.Halo -> drawRect(
+                        Brush.radialGradient(listOf(tint, clear), Offset(size.width, 0f), size.height),
+                    )
+                    ForgeBackdropStyle.Orbit -> {
+                        val radius = size.minDimension
+                        for (i in 1..6) {
+                            drawCircle(
+                                glow.copy(alpha = opacity * (7 - i) / 6f),
+                                radius * (0.24f + i * 0.12f),
+                                center = Offset.Zero,
+                                style = Stroke(width = 1.dp.toPx()),
+                            )
+                        }
+                    }
+                    ForgeBackdropStyle.Dusk -> drawRect(Brush.verticalGradient(listOf(clear, tint)))
+                    else -> Unit
+                }
+            }
         } else {
             Box(
                 Modifier
