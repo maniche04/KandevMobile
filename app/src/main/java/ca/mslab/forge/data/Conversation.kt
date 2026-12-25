@@ -57,6 +57,7 @@ data class TaskStatusSummary(
     @SerialName("foreground_activity") val activity: String? = null,
     @SerialName("primary_session") val primarySession: SessionRef? = null,
     @SerialName("queued_prompt_count") val queuedPrompts: Int = 0,
+    @SerialName("active_subagent_count") val subagents: Int? = null,
 )
 @Serializable
 data class SessionRef(val id: String = "", val state: String = "")
@@ -121,6 +122,7 @@ data class AgentSession(val id: String, val name: String = "", val state: String
     @SerialName("workspace_path") val workspacePath: String = "",
     /** A send right now would be delivered into the running turn (mid-turn steering) instead of queued. */
     @SerialName("supports_steering") val supportsSteering: Boolean = false,
+    @SerialName("active_subagent_count") val subagents: Int? = null,
     @SerialName("error_message") val errorMessage: String = "")
 @Serializable
 internal data class SessionList(val sessions: List<AgentSession>, val total: Int)
@@ -223,6 +225,7 @@ data class MessageMetadata(val title: String? = null, val status: String? = null
     val context: String? = null, val response: QuestionAnswer? = null,
     val attachments: List<MessageAttachment> = emptyList(),
     @SerialName("tool_call_id") val toolCallId: String? = null,
+    @SerialName("parent_tool_call_id") val parentToolCallId: String? = null,
     @SerialName("permission_resolution") val resolution: PermissionResolution? = null)
 /** How a permission request was settled; `source = auto_approve` means a provider policy, not a person. */
 @Serializable
@@ -235,6 +238,7 @@ data class NormalizedTool(
     @SerialName("shell_exec") val shell: ShellExecution? = null,
     @SerialName("read_file") val readFile: FileRef? = null,
     @SerialName("modify_file") val modifyFile: FileRef? = null,
+    @SerialName("subagent_task") val subagent: SubagentTask? = null,
 )
 @Serializable
 data class GenericTool(
@@ -278,6 +282,7 @@ internal fun conversationGroups(messages: List<ChatMessage>, breaks: Collection<
         val cut = previous != null && cuts.any { java.time.Instant.parse(previous.createdAt) <= it && it < java.time.Instant.parse(message.createdAt) }
         if (message.isThreadStep && previous != null && previous.isThreadStep && previous.turnId == message.turnId &&
             message.imageReadPath == null && previous.imageReadPath == null &&
+            !message.isSubagent && !previous.isSubagent &&
             !isStandaloneRichTool(message) && !isStandaloneRichTool(previous) && !cut)
             groups.last().add(message)
         else groups.add(mutableListOf(message))

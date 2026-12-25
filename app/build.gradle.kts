@@ -28,8 +28,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "0.4.8"
+        versionCode = 18
+        versionName = "0.4.9"
         buildConfigField("String", "UPDATE_URL", "\"${updateUrl.replace("\\", "").replace("\"", "")}\"")
     }
     signingConfigs {

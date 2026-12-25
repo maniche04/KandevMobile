@@ -172,7 +172,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     })
     private var inputTurns by mutableStateOf<List<SessionTurn>?>(null)
     /** When the agent's current turn began, for the "working for 2m" timer. */
-    val turnStartedAt: String? get() = inputTurns?.filter { it.completedAt == null }?.maxByOrNull { it.startedAt }?.startedAt
+    val turnStartedAt: String? get() = currentTurn?.startedAt
+    internal val currentTurn: SessionTurn? get() = session?.let { selected ->
+        inputTurns?.newestConversationTurn(selected.id)?.takeIf { it.completedAt.isNullOrBlank() }
+    }
     internal val inputs = InputController(viewModelScope, ::inputContext, {
         val selected = requireNotNull(session)
         val selectedTask = requireNotNull(task)
@@ -740,6 +743,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         if (payload["session_id"]?.jsonPrimitive?.content != sessionId) return
         // Both events carry the live busy substate and whether a send would steer the running turn.
         fun live(value: AgentSession) = value.copy(
+            subagents = payload["active_subagent_count"]?.jsonPrimitive?.intOrNull ?: value.subagents,
             activity = if (payload.containsKey("foreground_activity")) payload["foreground_activity"]?.jsonPrimitive?.contentOrNull else value.activity,
             supportsSteering = payload["supports_steering"]?.jsonPrimitive?.booleanOrNull ?: value.supportsSteering)
         when (event.action) {
@@ -748,6 +752,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                     ?: if (state in ENDED_STATES) false else session?.cancellationPending ?: false
                 val error = payload["error_message"]?.jsonPrimitive?.contentOrNull
                 fun next(value: AgentSession) = live(value).copy(state = state, cancellationPending = cancelling,
+                    subagents = if (state in ENDED_STATES || state == "WAITING_FOR_INPUT") 0 else live(value).subagents,
                     supportsSteering = if (state == "RUNNING") live(value).supportsSteering else false,
                     errorMessage = error ?: if (state == "FAILED") value.errorMessage else "")
                 session = session?.let(::next)

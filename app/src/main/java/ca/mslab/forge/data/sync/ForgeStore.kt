@@ -6,6 +6,9 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -63,8 +66,25 @@ internal class ForgeStore(
 
     // Reads -------------------------------------------------------------------------------------
 
+    private val observed = MutableStateFlow<Map<String, ObservedAgents>>(emptyMap())
+
+    private fun observeAgents(id: String, change: (ObservedAgents) -> ObservedAgents) {
+        observed.update { sessions ->
+            val next = change(sessions[id] ?: ObservedAgents(null, emptySet()))
+            if (next.ids.isEmpty()) sessions - id else sessions + (id to next)
+        }
+    }
+
     fun tasks(workspaceId: String): Flow<List<TaskSummary>> =
-        dao.tasks(workspaceId).map { rows -> rows.mapNotNull { it.toTask() } }.flowOn(Dispatchers.Default)
+        dao.tasks(workspaceId).map { rows -> rows.mapNotNull { it.toTask() } }
+            .combine(observed) { tasks, agents ->
+                tasks.map { task ->
+                    val id = task.summary?.primarySession?.id?.ifBlank { null } ?: task.primarySessionId
+                    val count = agents[id]?.ids?.size ?: 0
+                    if (count <= (task.summary?.subagents ?: task.subagents)) task
+                    else task.copy(subagents = count, summary = task.summary?.copy(subagents = count))
+                }
+            }.flowOn(Dispatchers.Default)
     fun steps(workspaceId: String) = dao.steps(workspaceId)
     fun workflows(workspaceId: String) = dao.workflows(workspaceId)
     fun repositories(workspaceId: String): Flow<Map<String, Repository>> = dao.repositories(workspaceId).map { rows ->
@@ -86,6 +106,8 @@ internal class ForgeStore(
     suspend fun saveConversation(sessionId: String, value: CachedConversation) = withContext(Dispatchers.Default) {
         dao.replaceConversation(ConversationRow(sessionId, value.cursor, value.hasOlder, value.depth, System.currentTimeMillis()),
             value.messages.map { it.toRow() })
+        val snapshot = ObservedAgents.from(value.messages)
+        observeAgents(sessionId) { snapshot }
     }
 
     // Revalidation --------------------------------------------------------------------------------
@@ -255,7 +277,7 @@ internal class ForgeStore(
                     runCatching { storeJson.decodeFromJsonElement(TaskStatusSummary.serializer(), it) }.getOrNull()
                 } ?: return
                 dao.upsertTasks(listOf(task.copy(summary = summary, sessionState = summary.primarySession?.state ?: task.sessionState,
-                    activity = summary.activity).toRow(row.workspaceId)))
+                    subagents = summary.subagents ?: task.subagents, activity = summary.activity).toRow(row.workspaceId)))
             }
             "task.created", "task.updated" -> {
                 val id = taskId ?: payload["id"]?.jsonPrimitive?.contentOrNull ?: return
@@ -264,7 +286,9 @@ internal class ForgeStore(
                 if (parsed != null && workspace != null && parsed.title.isNotBlank()) {
                     val previous = dao.task(id)?.toTask()
                     // Event payloads may omit the status summary; keep the richer cached one.
-                    keep(parsed.copy(summary = parsed.summary ?: previous?.summary), workspace)
+                    val count = parsed.summary?.subagents ?: payload["active_subagent_count"]?.jsonPrimitive?.intOrNull
+                    keep(parsed.copy(summary = parsed.summary ?: previous?.summary?.let { it.copy(subagents = count ?: it.subagents) },
+                        subagents = count ?: previous?.subagents ?: 0), workspace)
                 }
                 refetchTask(id)
             }
@@ -276,9 +300,19 @@ internal class ForgeStore(
                 val pending = payload["pending_action"]?.jsonPrimitive?.contentOrNull?.ifBlank { null }
                 if (row.pendingAction != pending) expectSummary(id)
             }
-            "session.state_changed" -> {
+            "session.activity_changed", "session.state_changed" -> {
                 val id = sessionId ?: return
                 val state = payload["new_state"]?.jsonPrimitive?.contentOrNull
+                val count = payload["active_subagent_count"]?.jsonPrimitive?.intOrNull
+                    ?: if (state in ENDED_STATES || state == "WAITING_FOR_INPUT") 0 else null
+                if (count != null && taskId != null) {
+                    val row = dao.task(taskId)
+                    val task = row?.toTask()
+                    if (task != null && (task.summary?.primarySession?.id?.ifBlank { null } ?: task.primarySessionId) == id) {
+                        dao.upsertTasks(listOf(task.copy(subagents = count,
+                            summary = task.summary?.copy(subagents = count)).toRow(row.workspaceId)))
+                    }
+                }
                 // Most of these events only carry metadata (context window); only a real state change of the
                 // task's primary session can change its row, and the status summary that follows carries it.
                 if (state != null && taskId != null) {
@@ -290,8 +324,8 @@ internal class ForgeStore(
                 if (state != null) trackTurn(id, taskId, state)
                 dao.session(id)?.let { row ->
                     val session = row.toSession()
-                    if (session != null && state != null) dao.upsertSessions(listOf(row.copy(state = state,
-                        json = storeJson.encodeToString(AgentSession.serializer(), session.copy(state = state)))))
+                    if (session != null && (state != null || count != null)) dao.upsertSessions(listOf(row.copy(state = state ?: row.state,
+                        json = storeJson.encodeToString(AgentSession.serializer(), session.copy(state = state ?: session.state, subagents = count ?: session.subagents)))))
                 }
                 val window = (payload["metadata"] ?: payload["session_metadata"])?.jsonObject?.get("context_window")?.jsonObject
                 if (window != null) updateRuntime(id, taskId) {
@@ -311,6 +345,7 @@ internal class ForgeStore(
                 // Live events carry `message_id`; the REST shape uses `id`.
                 val normalized = if (payload.containsKey("id")) payload else payload["message_id"]?.let { JsonObject(payload + ("id" to it)) } ?: return
                 val message = runCatching { storeJson.decodeFromJsonElement(ChatMessage.serializer(), normalized) }.getOrNull() ?: return
+                if (message.isSubagent) observeAgents(id) { it.update(message) }
                 // Settled (e.g. auto-approved) permission requests don't change what the agent is doing.
                 val line = if (message.author == "agent") activityLine(message) else ""
                 if (line.isNotBlank()) updateRuntime(id, taskId) { it.copy(activity = line) }
@@ -328,6 +363,9 @@ internal class ForgeStore(
 
     private suspend fun trackTurn(sessionId: String, taskId: String?, state: String) {
         val before = sessionStates.put(sessionId, state)
+        if (state !in RUNNING_SESSION || (before != null && before !in RUNNING_SESSION)) {
+            observed.update { it - sessionId }
+        }
         val task = taskId ?: dao.session(sessionId)?.taskId ?: return
         // A turn that began before this connection (app opened mid-turn, process restart) still counts:
         // fall back to the cached row's running flag when this session's start wasn't seen.

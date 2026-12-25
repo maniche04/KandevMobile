@@ -50,7 +50,7 @@ import ca.mslab.forge.data.isOpenPermission
 import ca.mslab.forge.data.isOpenableFilePath
 import ca.mslab.forge.data.toolFilePath
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import ca.mslab.forge.data.visibleMessages
+import ca.mslab.forge.data.trackSubagents
 import ca.mslab.forge.data.SessionAction
 import ca.mslab.forge.data.ENDED_STATES
 import ca.mslab.forge.data.InputMode
@@ -506,8 +506,11 @@ private fun ConversationContent(
             var detailId by rememberSaveable { mutableStateOf<String?>(null) }
             val outgoing = model.pendingOutgoing
             // Settled approvals become a badge on their tool row instead of a duplicate card.
-            val groups = remember(model.messages, outgoing) {
-                conversationGroups(visibleMessages(model.messages), outgoing.mapNotNull { it.after })
+            val tracker = remember(model.messages, session, model.currentTurn) {
+                trackSubagents(model.messages, session, model.currentTurn?.id)
+            }
+            val groups = remember(tracker.timeline, outgoing) {
+                conversationGroups(tracker.timeline, outgoing.mapNotNull { it.after })
             }
             // A sent prompt keeps its place in the thread; replies that stream in before Kandev's copy go below it.
             val outgoingAt = remember(groups, outgoing) { outgoing.groupBy { outgoingAnchor(groups, it.after) } }
@@ -516,7 +519,9 @@ private fun ConversationContent(
             val liveId = if (!working) null else groups.lastOrNull()?.messages?.lastOrNull()
                 ?.takeIf { it.isThreadStep && !it.stepSettled }?.id
             detailId?.let { id ->
-                groups.firstOrNull { group -> group.messages.any { it.id == id } }?.let { group ->
+                val owner = tracker.parentByChild[id]?.let(tracker.agents::get)
+                if (owner != null) StepSheet(owner.children, id, owner.liveId, approvals, model) { detailId = null }
+                else groups.firstOrNull { group -> group.messages.any { it.id == id } }?.let { group ->
                     StepSheet(group.messages, id, liveId, approvals, model) { detailId = null }
                 }
             }
@@ -532,12 +537,13 @@ private fun ConversationContent(
             LaunchedEffect(groups.size, groups.lastOrNull()?.messages?.size) { if (following) listState.scrollToItem(0) }
             LaunchedEffect(jumpToMessageId, groups) {
                 val target = jumpToMessageId ?: return@LaunchedEffect
-                val reversedIdx = groups.asReversed().indexOfFirst { g -> g.messages.any { it.id == target } }
+                val anchor = tracker.parentByChild[target] ?: target
+                val reversedIdx = groups.asReversed().indexOfFirst { g -> g.messages.any { it.id == anchor } }
                 if (reversedIdx >= 0) {
                     following = false
                     val g = groups.asReversed()[reversedIdx]
-                    val hit = g.messages.first { it.id == target }
-                    if (hit.isThreadStep && !isStandaloneRichTool(hit)) detailId = target
+                    val hit = g.messages.first { it.id == anchor }
+                    if (anchor != target || (anchor !in tracker.agents && hit.isThreadStep && !isStandaloneRichTool(hit))) detailId = target
                     val sentAbove = outgoingAt.filterKeys { it >= groups.lastIndex - reversedIdx }.values.sumOf { it.size }
                     listState.animateScrollToItem(reversedIdx + sentAbove)
                 }
@@ -557,7 +563,9 @@ private fun ConversationContent(
                         val header = older == null || outgoingAt.containsKey(previousIndex) || outgoingAt.containsKey(olderIndex) ||
                             older.author != message.author || older.turnId != message.turnId || older.requestsInput
                         item(key = group.id) {
-                            MessageCard(group.messages, model, header, approvals, group.messages.last().id == liveId,
+                            val agent = tracker.agents[message.id]
+                            if (agent != null) SubagentCard(agent) { detailId = it }
+                            else MessageCard(group.messages, model, header, approvals, group.messages.last().id == liveId,
                                 onOpenWalkthrough, onStep = { detailId = group.messages.last().id })
                         }
                     }
@@ -588,9 +596,9 @@ private fun ConversationContent(
                     }
                 }
             }
+            if (working) WorkingBar(model, session) { SubagentMonitor(tracker) { detailId = it } }
         }
-        if (session.state in setOf("RUNNING", "STARTING")) WorkingBar(model, session)
-        else TodoStrip(model.runtimes[session.id], false)
+        if (session.state !in setOf("RUNNING", "STARTING")) TodoStrip(model.runtimes[session.id], false)
         // An ended session can't take messages; offer the ways back instead of a composer that would be refused.
         if (session.state in ENDED_STATES) SessionEndedBanner(model, session)
         else if (composer) Composer(model, session, onAttach = { pickAttachments.launch(arrayOf("*/*")) })
@@ -603,7 +611,7 @@ private fun ConversationContent(
  * right above the composer, where your thumb already is.
  */
 @Composable
-private fun WorkingBar(model: ConnectionViewModel, session: ca.mslab.forge.data.AgentSession) {
+private fun WorkingBar(model: ConnectionViewModel, session: ca.mslab.forge.data.AgentSession, agents: @Composable () -> Unit) {
     val status = ForgeTheme.status
     val runtime = model.runtimes[session.id]
     val controller = model.sessionActions
@@ -622,6 +630,7 @@ private fun WorkingBar(model: ConnectionViewModel, session: ca.mslab.forge.data.
     var expanded by rememberSaveable { mutableStateOf(false) }
     Surface(color = status.infoContainer.copy(alpha = 0.55f)) {
         Column(Modifier.fillMaxWidth()) {
+            agents()
             Row(Modifier.fillMaxWidth().clickable(enabled = todos.isNotEmpty()) { expanded = !expanded }
                 .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

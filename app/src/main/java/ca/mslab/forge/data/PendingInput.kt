@@ -53,12 +53,7 @@ internal data class InputContext(val taskId: String, val session: AgentSession?,
             if (selected.pendingAction != "clarification") return null
             return pendingQuestions(rows, newestMessageTurnId(rows))
         }
-        val eligible = turns.filter { turn ->
-            turn.sessionId == selected.id && turn.metadata?.get("lifecycle_only") !in
-                setOf(JsonPrimitive(true), JsonPrimitive(1), JsonPrimitive("true"), JsonPrimitive("1"))
-        }
-        val turn = eligible.maxWithOrNull(compareBy<SessionTurn> { it.completedAt.isNullOrBlank() }
-            .thenBy { parseTurnInstant(it.startedAt) }.thenBy { parseTurnInstant(it.createdAt) }.thenBy { it.id }) ?: return null
+        val turn = turns.newestConversationTurn(selected.id) ?: return null
         if (turn.completedAt.isNullOrBlank()) {
             val permission = rows.lastOrNull { it.type == "permission_request" && it.turnId == turn.id }
             if (permission?.metadata?.let { it.status == null || it.status == "pending" } == true &&
@@ -69,6 +64,15 @@ internal data class InputContext(val taskId: String, val session: AgentSession?,
         // Clarifications stay active on the newest durable turn even after it completes (e.g. offline/detached wait).
         return pendingQuestions(rows, turn.id)
     }
+}
+
+internal fun List<SessionTurn>.newestConversationTurn(sessionId: String): SessionTurn? {
+    val eligible = filter { turn ->
+        turn.sessionId == sessionId && turn.metadata?.get("lifecycle_only") !in
+            setOf(JsonPrimitive(true), JsonPrimitive(1), JsonPrimitive("true"), JsonPrimitive("1"))
+    }
+    return eligible.maxWithOrNull(compareBy<SessionTurn> { it.completedAt.isNullOrBlank() }
+        .thenBy { parseTurnInstant(it.startedAt) }.thenBy { parseTurnInstant(it.createdAt) }.thenBy { it.id })
 }
 
 private fun parseTurnInstant(value: String): java.time.Instant =

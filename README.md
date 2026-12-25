@@ -45,6 +45,10 @@ Plain HTTP is accepted only for private hosts (RFC 1918, Tailscale `100.64.0.0/1
 single-label names); public hosts need HTTPS. Each release lists the APK's SHA-256 and signing-certificate fingerprint
 and carries a build attestation: `gh attestation verify forge-<version>.apk --repo maniche04/KandevMobile`.
 
+## Following subagents
+
+Tap the subagent count above the composer to see the current turn’s assignments. Expand a card in chat to inspect recent tools and the agent’s result. Tap a tool for details or **View all** for longer lists. A background launch can finish before the agent does. If the turn ends without a final agent status, Forge shows **Status unknown**.
+
 ## Moving to another phone
 
 LAN-only setup still works with the server address and optional API token. No QR code, camera permission,
