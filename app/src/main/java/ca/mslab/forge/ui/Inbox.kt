@@ -12,7 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.mslab.forge.data.*
 import ca.mslab.forge.ui.theme.AuraShapes
@@ -21,10 +21,10 @@ import kotlinx.serialization.json.*
 import java.util.UUID
 
 @Composable
-internal fun StatusDetails(task: TaskSummary) {
+internal fun StatusDetails(task: TaskSummary, showUnread: Boolean) {
     val s = task.summary ?: return
     val notes = buildList {
-        if (s.unread.isNotEmpty()) add("${s.unread.size} unread session" + if (s.unread.size > 1) "s" else "")
+        if (showUnread && s.unread.isNotEmpty()) add(if (s.unread.size == 1) "Unread" else "${s.unread.size} unread sessions")
         s.launchQueue?.let { queue ->
             val capacity = queue.obj("capacity")
             val slots = when {
@@ -43,8 +43,8 @@ internal fun StatusDetails(task: TaskSummary) {
             else if (it.flag("attention") || it.flag("corner_has_failure")) add("PR · " + (it.text("ci_state") ?: "needs attention"))
         }
     }
-    if (notes.isNotEmpty()) Text(notes.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.primary, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    if (notes.isNotEmpty()) Text(notes.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -59,22 +59,75 @@ internal fun InboxButton(model: ConnectionViewModel) {
         val actions = panelActions()
         Column(Modifier.fillMaxWidth().fillMaxHeight(.9f).padding(horizontal = 16.dp)) {
             PanelTitle("Inbox", actions) { show = false }
-            PanelTabs(listOf("Attention","Questions","Hidden","Failures","Recovery","History","Archived"), tab) { tab = it }
+            val primary = listOf("Attention", "Unread", "Questions")
+            val more = listOf("Hidden", "Failures", "Recovery", "History", "Archived")
+            var menu by remember { mutableStateOf(false) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { PanelTabs(primary, tab) { tab = it } }
+                Box {
+                    TextButton({ menu = true }) { Text(if (tab in more) tab else "More"); Icon(Icons.Rounded.ExpandMore, null) }
+                    DropdownMenu(menu, { menu = false }) {
+                        more.forEach { name -> DropdownMenuItem(text = { Text(name) }, onClick = { tab = name; menu = false }) }
+                    }
+                }
+            }
             key(tab) {
-                if (tab == "Attention") {
-                    val tasks = model.tasks.filter { it.needsYou() || it.summary?.turnError != null || it.summary?.taskError != null ||
-                        it.summary?.unread?.isNotEmpty() == true || it.summary?.gate?.flag("blocked") == true ||
-                        it.summary?.pullRequest?.flag("attention") == true || it.state == "FAILED" }
-                    LazyColumn {
-                        if (tasks.isEmpty()) item { Text("Nothing needs attention") }
-                        items(tasks, key = { it.id }) { task ->
-                            ListItem(headlineContent = { Text(task.title) }, supportingContent = {
-                                Column { Text(task.agentStatus().label); StatusDetails(task) }
-                            }, modifier = Modifier.clickable {
-                                show = false
-                                model.openTaskById(task.id, review = task.pendingAction != null,
-                                    sessionId = if (task.pendingAction == null) task.summary?.unread?.firstOrNull() else null)
-                            })
+                if (tab == "Attention" || tab == "Unread") {
+                    var syncing by remember { mutableStateOf(true) }
+                    var stale by remember { mutableStateOf(false) }
+                    LaunchedEffect(actions.revision) {
+                        syncing = true
+                        stale = runCatching { model.refreshInbox() }.isFailure
+                        currentCoroutineContext().ensureActive()
+                        syncing = false
+                    }
+                    if (syncing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (stale) Text("Showing saved tasks. Refresh to sync.", style = MaterialTheme.typography.bodySmall)
+                    val unread = tab == "Unread"
+                    val prefs = model.readPreferences
+                    if (unread && prefs?.enabled != true) {
+                        if (prefs == null) {
+                            if (!syncing) Text("Read tracking settings unavailable. Check the connection and server version.",
+                                Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyMedium)
+                        } else {
+                            Text("Read tracking is off. Enable the unread task dot to sync read positions across Web and your phones.",
+                                Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyMedium)
+                            FilledTonalButton({
+                                actions.ask("Enable the unread task dot on Kandev Web and connected devices? Earlier visits cannot be recovered.") {
+                                    model.enableReadTracking()
+                                }
+                            }, enabled = !syncing && !actions.busy && !stale) { Text("Enable read tracking") }
+                        }
+                    } else {
+                        val closed = remember(model.steps) { model.steps.filter { it.completesTask }.map { it.id }.toSet() }
+                        var includeDone by remember { mutableStateOf(false) }
+                        val tasks = model.tasks.filter { task ->
+                            if (unread) task.showUnread(closed, includeDone) else task.inAttention(closed)
+                        }
+                        if (unread) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(includeDone, { includeDone = it })
+                            Text("Include completed tasks", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        LazyColumn {
+                            if (tasks.isEmpty() && !syncing) item {
+                                Text(if (unread) "No unread sessions" else "Nothing needs attention",
+                                    Modifier.padding(vertical = 20.dp), style = MaterialTheme.typography.bodyMedium)
+                            }
+                            items(tasks, key = { it.id }) { task ->
+                                Column(Modifier.fillMaxWidth().clickable {
+                                    show = false
+                                    model.openTaskById(task.id, review = !unread && task.pendingAction != null,
+                                        sessionId = if (unread) task.summary?.unread?.firstOrNull() else null)
+                                }.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(task.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    val count = task.summary?.unread.orEmpty().size
+                                    val label = if (unread) (if (count == 1) "1 unread session" else "$count unread sessions") +
+                                        " · " + relativeTime(task.lastActivityAt) else task.agentStatus().label
+                                    Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (!unread) StatusDetails(task, showUnread = false)
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
+                            }
                         }
                     }
                 } else {
@@ -100,38 +153,37 @@ internal fun InboxButton(model: ConnectionViewModel) {
                             items(rows) { row ->
                                 val id = row.text("task_id") ?: row.text("id") ?: return@items
                                 val pending = row.text("pending_id")
-                                OutlinedCard(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(12.dp)) {
-                                        Text(row.text("task_title") ?: row.text("title") ?: id, fontWeight = FontWeight.Bold)
-                                        Fields(row, "context","reason","session_state","snooze_until","created_at")
-                                        row.rows("messages").forEach { msg -> msg.obj("metadata")?.obj("question")?.text("prompt")?.let { Text(it) } }
-                                        Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                            if (tab == "Archived") TextButton({
-                                                actions.ask("Restore this archived task?") {
-                                                    model.server.resource("tasks/$id/unarchive", "POST")
-                                                    model.refresh()
-                                                }
-                                            }) { Text("Restore") }
-                                            else TextButton({
-                                                show = false
-                                                model.openTaskById(id, tab == "Questions", row.text("session_id"))
-                                            }) { Text("Open") }
-                                            if (pending != null && tab in listOf("Questions","Hidden")) {
-                                                val choices = if (tab == "Hidden") listOf("Restore") else listOf("1h","4h","24h","Dismiss")
-                                                choices.forEach { choice ->
-                                                    TextButton({
-                                                        actions.run {
-                                                            model.server.resource("clarification-inbox/sidecar/$pending",
-                                                                if (choice == "Restore") "DELETE" else "PUT", buildJsonObject {
-                                                                    if (choice == "Dismiss") put("state","dismissed")
-                                                                    else if (choice != "Restore") { put("state","snoozed"); put("snooze_duration",choice) }
-                                                                })
-                                                        }
-                                                    }) { Text(if (choice.endsWith("h")) "Snooze $choice" else choice) }
-                                                }
+                                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(row.text("task_title") ?: row.text("title") ?: id, style = MaterialTheme.typography.bodyMedium)
+                                    Fields(row, "context","reason","session_state","snooze_until","created_at")
+                                    row.rows("messages").forEach { msg -> msg.obj("metadata")?.obj("question")?.text("prompt")?.let { Text(it) } }
+                                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                        if (tab == "Archived") TextButton({
+                                            actions.ask("Restore this archived task?") {
+                                                model.server.resource("tasks/$id/unarchive", "POST")
+                                                model.refresh()
+                                            }
+                                        }) { Text("Restore") }
+                                        else TextButton({
+                                            show = false
+                                            model.openTaskById(id, tab == "Questions", row.text("session_id"))
+                                        }) { Text("Open") }
+                                        if (pending != null && tab in listOf("Questions","Hidden")) {
+                                            val choices = if (tab == "Hidden") listOf("Restore") else listOf("1h","4h","24h","Dismiss")
+                                            choices.forEach { choice ->
+                                                TextButton({
+                                                    actions.run {
+                                                        model.server.resource("clarification-inbox/sidecar/$pending",
+                                                            if (choice == "Restore") "DELETE" else "PUT", buildJsonObject {
+                                                                if (choice == "Dismiss") put("state","dismissed")
+                                                                else if (choice != "Restore") { put("state","snoozed"); put("snooze_duration",choice) }
+                                                            })
+                                                    }
+                                                }) { Text(if (choice.endsWith("h")) "Snooze $choice" else choice) }
                                             }
                                         }
                                     }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
                                 }
                             }
                             item {

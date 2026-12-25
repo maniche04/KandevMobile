@@ -1,6 +1,7 @@
 package ca.mslab.forge.data.sync
 
 import ca.mslab.forge.data.*
+import androidx.room.withTransaction
 import ca.mslab.forge.data.db.*
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
@@ -55,6 +56,20 @@ internal class ForgeStore(
     private val api: KandevApi,
 ) {
     private val dao = db.dao()
+    val readPreferences = MutableStateFlow<ReadPreferences?>(null)
+
+    private fun applyPreferences(next: ReadPreferences) {
+        readPreferences.update { previous ->
+            if (previous != null && previous.revision > next.revision) previous else next
+        }
+    }
+
+    suspend fun refreshPreferences() {
+        api.resource("user/settings").jsonObject.readPreferences()?.let(::applyPreferences)
+    }
+
+    suspend fun enableReadTracking() = applyPreferences(api.enableReadTracking())
+
     private val taskReads = Semaphore(4)
     private val refetch = ConcurrentHashMap<String, Job>()
     private val refreshLock = Mutex()
@@ -136,18 +151,32 @@ internal class ForgeStore(
     private suspend fun readWorkspace(workspaceId: String, structure: Boolean) {
         coroutineScope {
             val tasks = async { allTasks(workspaceId) }
-            if (!structure) { dao.replaceTasks(workspaceId, tasks.await().map { it.toRow(workspaceId) }); return@coroutineScope }
+            if (!structure) { replaceWorkspaceTasks(workspaceId, tasks.await()); return@coroutineScope }
             val workflows = async { runCatching { api.listWorkflows(workspaceId) }.getOrNull() }
             val steps = async { runCatching { api.listWorkflowSteps(workspaceId) }.getOrNull() }
             val repositories = async { runCatching { api.listRepositories(workspaceId) }.getOrNull() }
             val taskList = tasks.await()
-            dao.replaceTasks(workspaceId, taskList.map { it.toRow(workspaceId) })
+            replaceWorkspaceTasks(workspaceId, taskList)
             val flows = workflows.await(); val stepList = steps.await()
             if (flows != null && stepList != null) dao.replaceStructure(workspaceId,
                 flows.map { WorkflowRow(it.id, workspaceId, it.name, it.sortOrder) },
                 stepList.map { StepRow(it.id, workspaceId, it.workflowId, it.name, it.position, it.color, it.completesTask) },
                 repositories.await()?.map { RepositoryRow(it.id, workspaceId, it.name, storeJson.encodeToString(Repository.serializer(), it)) })
         }
+    }
+
+    private suspend fun replaceWorkspaceTasks(workspaceId: String, tasks: List<TaskSummary>) = db.withTransaction {
+        val cached = dao.tasksNow(workspaceId).associateBy { it.id }
+        dao.replaceTasks(workspaceId, tasks.map { task ->
+            task.withFreshSummary(cached[task.id]?.toTask()?.summary).toRow(workspaceId)
+        })
+    }
+
+    suspend fun saveCursor(id: String, cursor: String) = db.withTransaction {
+        val row = dao.session(id) ?: return@withTransaction
+        val session = row.toSession() ?: return@withTransaction
+        dao.upsertSessions(listOf(row.copy(json = storeJson.encodeToString(AgentSession.serializer(),
+            session.copy(lastRead = cursor)))))
     }
 
     private suspend fun allTasks(workspaceId: String): List<TaskSummary> {
@@ -165,7 +194,12 @@ internal class ForgeStore(
 
     /** Archived tasks leave the board, as they do on the web. */
     private suspend fun keep(task: TaskSummary, workspaceId: String) =
-        if (task.archivedAt.isNullOrBlank()) dao.upsertTasks(listOf(task.toRow(workspaceId))) else dao.deleteTask(task.id)
+        db.withTransaction {
+            if (task.archivedAt.isNullOrBlank()) {
+                val previous = dao.task(task.id)?.toTask()?.summary
+                dao.upsertTasks(listOf(task.withFreshSummary(previous).toRow(workspaceId)))
+            } else dao.deleteTask(task.id)
+        }
 
     /** Drops a task locally right after an explicit archive, before the server's event arrives. */
     suspend fun removeTask(taskId: String) = dao.deleteTask(taskId)
@@ -270,16 +304,21 @@ internal class ForgeStore(
         val taskId = payload["task_id"]?.jsonPrimitive?.contentOrNull
         val sessionId = payload["session_id"]?.jsonPrimitive?.contentOrNull
         when (event.action) {
+            "user.settings.updated" -> payload.readPreferences()?.let(::applyPreferences)
             "task.status_summary.updated" -> {
                 val id = taskId ?: return
-                summaryArrived(id)
-                val row = dao.task(id) ?: return refetchTask(id, 0)
-                val task = row.toTask() ?: return
                 val summary = payload["status_summary"]?.let {
                     runCatching { storeJson.decodeFromJsonElement(TaskStatusSummary.serializer(), it) }.getOrNull()
                 } ?: return
-                dao.upsertTasks(listOf(task.copy(summary = summary, sessionState = summary.primarySession?.state ?: task.sessionState,
-                    subagents = summary.subagents ?: task.subagents, activity = summary.activity).toRow(row.workspaceId)))
+                db.withTransaction {
+                    val row = dao.task(id) ?: return@withTransaction refetchTask(id, 0)
+                    val task = row.toTask() ?: return@withTransaction
+                    if (task.summary != null && task.summary.revision > 0 && summary.revision <= task.summary.revision)
+                        return@withTransaction
+                    summaryArrived(id)
+                    dao.upsertTasks(listOf(task.copy(summary = summary, sessionState = summary.primarySession?.state ?: task.sessionState,
+                        subagents = summary.subagents ?: task.subagents, activity = summary.activity).toRow(row.workspaceId)))
+                }
             }
             "task.created", "task.updated" -> {
                 val id = taskId ?: payload["id"]?.jsonPrimitive?.contentOrNull ?: return
@@ -307,7 +346,7 @@ internal class ForgeStore(
                 val state = payload["new_state"]?.jsonPrimitive?.contentOrNull
                 val count = payload["active_subagent_count"]?.jsonPrimitive?.intOrNull
                     ?: if (state in ENDED_STATES || state == "WAITING_FOR_INPUT") 0 else null
-                if (count != null && taskId != null) {
+                if (count != null && taskId != null) db.withTransaction {
                     val row = dao.task(taskId)
                     val task = row?.toTask()
                     if (task != null && (task.summary?.primarySession?.id?.ifBlank { null } ?: task.primarySessionId) == id) {
@@ -374,7 +413,9 @@ internal class ForgeStore(
         val wasRunning = before in RUNNING_SESSION || (before == null && dao.task(task)?.running == true)
         if (state in RUNNING_SESSION) {
             // Show "running" immediately instead of waiting for the task refetch.
-            dao.task(task)?.let { row -> if (!row.running) dao.upsertTasks(listOf(row.copy(running = true, sessionState = state))) }
+            db.withTransaction {
+                dao.task(task)?.let { row -> if (!row.running) dao.upsertTasks(listOf(row.copy(running = true, sessionState = state))) }
+            }
         } else if (wasRunning && state in setOf("WAITING_FOR_INPUT", "COMPLETED", "FAILED", "CANCELLED")) {
             _turns.tryEmit(TurnEnded(task, sessionId, state))
         }

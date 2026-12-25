@@ -12,7 +12,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ca.mslab.forge.data.*
 import ca.mslab.forge.ui.theme.AuraShapes
@@ -61,7 +60,7 @@ internal fun CompletionTools(model: ConnectionViewModel, task: TaskSummary, acti
         gate.rows("blockers").forEach { Fields(it,"criterion_id","reason") }
         rows.forEach { row ->
             HorizontalDivider()
-            Text(row.text("description").orEmpty(), fontWeight = FontWeight.Bold)
+            Text(row.text("description").orEmpty(), style = MaterialTheme.typography.bodyMedium)
             Fields(row, "verified_at","verifier_kind")
             row.obj("evidence")?.let { Fields(it,"summary","reference") }
             val subject = row.obj("evidence_subject") ?: return@forEach

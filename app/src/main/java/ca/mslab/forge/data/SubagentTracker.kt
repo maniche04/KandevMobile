@@ -30,6 +30,7 @@ internal data class Subagent(
     val message: ChatMessage,
     val children: List<ChatMessage>,
     val phase: AgentPhase,
+    val workId: String? = null,
 ) {
     val task = message.metadata?.normalized?.subagent
     val active = phase == AgentPhase.Running || phase == AgentPhase.Background
@@ -103,7 +104,7 @@ internal fun trackSubagents(messages: List<ChatMessage>, session: AgentSession, 
             else -> parent.phase(current(parent))
         }
         job?.text("work_id")?.let(linked::add)
-        parent.id to Subagent(parent, children[parent.id].orEmpty(), phase)
+        parent.id to Subagent(parent, children[parent.id].orEmpty(), phase, job?.text("work_id"))
     }
     val current = agents.values.filter { current(it.message) || it.active }
     val observed = current.count { it.active } + workers.count { it.runningWork && it.text("work_id") !in linked }
@@ -141,4 +142,21 @@ internal data class ObservedAgents(val turnId: String?, val ids: Set<String>,
                 .fold(ObservedAgents(turn, emptySet())) { agents, message -> agents.update(message) }
         }
     }
+}
+
+/** Show one expandable row per workload, even when the conversation also has its tool call. */
+internal data class MonitorEntry(val job: JsonObject?, val agent: Subagent?) {
+    val id = job?.let { "work:" + it.requiredId("work_id") } ?: "chat:" + requireNotNull(agent).message.id
+    val kind = job?.text("kind") ?: if (agent != null) "subagent" else "work"
+    val title = job?.text("title") ?: agent?.task?.description?.takeIf { it.isNotBlank() }
+        ?: agent?.message?.content?.takeIf { it.isNotBlank() } ?: kind.replaceFirstChar { it.uppercase() }
+    val state = job?.text("state") ?: if (agent?.active == true) "running" else agent?.phase?.label?.lowercase() ?: "unknown"
+    val active = state == "running" || state == "waiting"
+    val history = state in setOf("ended", "completed", "interrupted", "cancelled")
+}
+
+internal fun SubagentTracker.monitorEntries(jobs: Map<String, JsonObject>): List<MonitorEntry> {
+    val linked = agents.values.filter { it.workId != null }.associateBy { it.workId }
+    return jobs.map { (id, job) -> MonitorEntry(job, linked[id]) } +
+        current.filter { it.workId == null || it.workId !in jobs }.map { MonitorEntry(null, it) }
 }

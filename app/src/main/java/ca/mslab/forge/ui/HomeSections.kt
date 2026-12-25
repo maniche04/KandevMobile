@@ -1,5 +1,6 @@
 package ca.mslab.forge.ui
 
+import ca.mslab.forge.data.flag
 import ca.mslab.forge.data.Repository
 import ca.mslab.forge.data.TaskSummary
 import ca.mslab.forge.data.db.StepRow
@@ -17,6 +18,16 @@ internal data class HomeSection(
 )
 
 internal fun TaskSummary.isDone() = state in DONE_STATES
+
+internal fun TaskSummary.showUnread(completedSteps: Set<String>, includeDone: Boolean = false) =
+    !summary?.unread.isNullOrEmpty() && (includeDone || (!isDone() && stepId !in completedSteps))
+
+internal fun TaskSummary.inAttention(completedSteps: Set<String>): Boolean {
+    if (pendingAction != null) return true
+    if (isDone() || stepId in completedSteps) return false
+    return needsYou() || summary?.turnError != null || summary?.taskError != null || state == "FAILED" ||
+        summary?.gate?.flag("blocked") == true || summary?.pullRequest?.flag("attention") == true
+}
 
 /** Needs a decision from you: an open approval/question, or an error on a task that is still open. */
 internal fun TaskSummary.needsYou() = pendingAction != null || (!isDone() && summary?.activeError != null)

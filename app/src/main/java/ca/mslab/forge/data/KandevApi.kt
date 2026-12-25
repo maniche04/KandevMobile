@@ -247,6 +247,14 @@ class KandevApi(
     suspend fun listRepositories(workspaceId: String): List<Repository> =
         decode<RepositoryList>("/api/v1/workspaces/${segment(workspaceId)}/repositories").repositories
 
+    internal suspend fun markRead(sessionId: String, messageId: String): String {
+        require(sessionId.isNotBlank() && '/' !in sessionId && messageId.isNotBlank())
+        val response = resource("task-sessions/$sessionId/mark-read", "POST",
+            buildJsonObject { put("message_id", JsonPrimitive(messageId)) }).jsonObject
+        check(response.text("session_id") == sessionId)
+        return requireNotNull(response.text("last_read_message_id"))
+    }
+
     suspend fun listSessions(taskId: String): List<AgentSession> =
         decode<SessionList>("/api/v1/tasks/${segment(taskId)}/sessions").sessions
 

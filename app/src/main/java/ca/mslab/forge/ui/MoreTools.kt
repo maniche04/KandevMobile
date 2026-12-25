@@ -12,7 +12,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ca.mslab.forge.data.*
 import ca.mslab.forge.ui.theme.AuraShapes
@@ -75,7 +74,7 @@ internal fun MoreTools(model: ConnectionViewModel, close: () -> Unit) {
 }
 
 @Composable
-internal fun SectionLabel(text: String) = Text(text, style = MaterialTheme.typography.titleMedium)
+internal fun SectionLabel(text: String) = Text(text, style = MaterialTheme.typography.titleSmall)
 
 @Composable
 internal fun Field(label: String, initial: String = "", lines: Int = 1): String {
@@ -95,7 +94,7 @@ private fun TaskTools(model: ConnectionViewModel, id: String, tab: String, actio
         val workspace = row.requiredId("workspace_id")
         when (tab) {
             "Task" -> {
-                model.task?.let { StatusDetails(it) }
+                model.task?.let { StatusDetails(it, showUnread = model.readPreferences?.dot == true && !it.isDone() && model.steps.none { step -> step.id == it.stepId && step.completesTask }) }
                 val name = Field("Title", title)
                 val description = Field("Description", row.text("description").orEmpty(), 10)
                 var priority by remember { mutableStateOf(row.text("priority").orEmpty()) }

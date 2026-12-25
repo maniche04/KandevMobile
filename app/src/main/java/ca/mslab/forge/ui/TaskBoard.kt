@@ -27,7 +27,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -102,7 +101,7 @@ private fun BoardColumnView(model: ConnectionViewModel, column: BoardColumn, ope
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.width(3.dp).height(13.dp).background(stepColor(column.step.color) ?: MaterialTheme.colorScheme.primary))
-                Text(column.step.name.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                Text(column.step.name, style = MaterialTheme.typography.labelMedium,
                     letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false))
                 Tag("${column.tasks.size}", mono = true)
@@ -113,7 +112,7 @@ private fun BoardColumnView(model: ConnectionViewModel, column: BoardColumn, ope
                 items(column.tasks, key = { it.id }) { task ->
                     val repository = task.repositories.firstOrNull()
                     BoardCard(task, repository?.let { model.repositories[it.repositoryId]?.name },
-                        task.primarySessionId?.let { model.runtimes[it] }?.activity, open,
+                        task.primarySessionId?.let { model.runtimes[it] }?.activity, open, model.readPreferences?.dot == true && !column.step.completesTask,
                         onLongPress = { onMove(task) }) { model.openTask(task) }
                 }
             }
@@ -124,7 +123,7 @@ private fun BoardColumnView(model: ConnectionViewModel, column: BoardColumn, ope
 /** A compact card: title, status, then repository · agent and the diff size. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BoardCard(task: TaskSummary, repository: String?, activity: String?, openSteps: Set<String>,
+private fun BoardCard(task: TaskSummary, repository: String?, activity: String?, openSteps: Set<String>, showUnread: Boolean,
     onLongPress: () -> Unit, onClick: () -> Unit) {
     val status = task.agentStatus(openSteps)
     val look = statusLook(status)
@@ -143,17 +142,17 @@ private fun BoardCard(task: TaskSummary, repository: String?, activity: String?,
             .combinedClickable(onClick = onClick, onLongClick = onLongPress, onLongClickLabel = "Move or archive task"),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(task.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 3,
+            Text(task.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 3,
                 overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (status.working) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = look.color)
                 else Icon(look.icon, null, Modifier.size(14.dp), tint = look.color)
-                Text(status.label, style = MaterialTheme.typography.labelMedium, color = look.color, fontWeight = FontWeight.SemiBold,
+                Text(status.label, style = MaterialTheme.typography.labelMedium, color = look.color,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Text(relativeTime(task.lastActivityAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
             }
             if (status.working || urgent) SubagentBadge(task)
-            StatusDetails(task)
+            StatusDetails(task, showUnread = showUnread && !task.isDone())
             // Running: what it is doing right now (the tool or command from the conversation, not a guess).
             if (status.working) activity?.removePrefix("Running ")?.takeIf { it.isNotBlank() }?.let {
                 Text(it, style = MaterialTheme.typography.labelSmall, fontFamily = ForgeCodeFont, color = look.color,

@@ -1,6 +1,10 @@
 package ca.mslab.forge.ui
 
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
+import androidx.lifecycle.repeatOnLifecycle
+import ca.mslab.forge.data.qualifiesForUnread
+import ca.mslab.forge.data.readTarget
+import ca.mslab.forge.data.alreadyRead
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -331,7 +335,7 @@ internal fun ArchiveTaskDialog(model: ConnectionViewModel, task: TaskSummary, on
         title = { Text("Archive this task?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("“${task.title}” leaves the board and its running agents stop. Restore it from Inbox → Archived.")
+                Text("“${task.title}” leaves the board and its running agents stop. Restore it from Inbox → More → Archived.")
                 model.housekeepingError?.let { ErrorNotice(it) }
             }
         },
@@ -359,7 +363,8 @@ private fun TaskSwitcherSheet(model: ConnectionViewModel, onDismiss: () -> Unit)
                 val repository = task.repositories.firstOrNull()
                 Box(Modifier.background(if (task.id == model.task?.id) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else Color.Transparent)) {
                     TaskRowItem(task, 0, repository?.let { model.repositories[it.repositoryId]?.name }, repository?.baseBranch,
-                        task.primarySessionId?.let { model.runtimes[it] }) {
+                        task.primarySessionId?.let { model.runtimes[it] },
+                        showUnread = model.readPreferences?.dot == true && model.steps.none { it.id == task.stepId && it.completesTask }) {
                         onDismiss(); if (task.id != model.task?.id) model.openTask(task)
                     }
                 }
@@ -417,7 +422,7 @@ private fun SessionStrip(model: ConnectionViewModel, onOpenControls: () -> Unit)
                             text = {
                                 Column {
                                     Text(item.name.ifBlank { "Session ${index + 1}" } + (if (item.primary) " · primary" else "") +
-                                        (if (item.id in model.task?.summary?.unread.orEmpty()) " · unread" else ""),
+                                        (if (model.readPreferences?.dot == true && item.id in model.task?.summary?.unread.orEmpty()) " · unread" else ""),
                                         style = MaterialTheme.typography.bodyMedium)
                                     Text(listOf(itemVisual.label, relativeTime(item.updatedAt.ifBlank { item.startedAt })).filter { it.isNotBlank() }
                                         .joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
@@ -508,10 +513,12 @@ private fun ConversationContent(
     Column(Modifier.fillMaxSize()) {
         key(session.id) {
             val listState = chat.list
-            val priorRead = remember(session.id) { session.lastRead }
-            val firstUnread = remember(priorRead, model.messages) {
+            val priorRead = session.lastRead
+            val unread = model.readPreferences?.divider == true && session.id in model.task?.summary?.unread.orEmpty()
+            val firstUnread = remember(priorRead, unread, model.messages) {
                 val index = model.messages.indexOfFirst { it.id == priorRead }
-                if (index < 0) null else model.messages.drop(index + 1).firstOrNull { it.author == "agent" }?.id
+                if (!unread || index < 0) null else model.messages.asSequence().drop(index + 1)
+                    .firstOrNull { it.qualifiesForUnread() }?.id
             }
             val scope = rememberCoroutineScope()
             var detailId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -536,18 +543,19 @@ private fun ConversationContent(
                     StepSheet(group.messages, id, liveId, approvals, model) { detailId = null }
                 }
             }
-            val latest = model.messages.lastOrNull()
+            val target = remember(groups) { groups.readTarget() }
             val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-            LaunchedEffect(latest?.id, model.live, groups.lastOrNull()?.id) {
-                if (!model.live || latest == null || session.lastRead == latest.id) return@LaunchedEffect
-                val key = groups.lastOrNull()?.id ?: return@LaunchedEffect
-                if (latest.id != groups.last().messages.last().id) return@LaunchedEffect
-                snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == key } }.first { it }
-                kotlinx.coroutines.delay(600)
-                if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
-                    listState.layoutInfo.visibleItemsInfo.any { it.key == key } && model.session?.id == session.id) {
-                    runCatching { model.server.resource("task-sessions/${session.id}/mark-read", "POST",
-                        kotlinx.serialization.json.buildJsonObject { put("message_id", kotlinx.serialization.json.JsonPrimitive(latest.id)) }) }
+            LaunchedEffect(target, model.live, model.syncingHistory, lifecycle, session.lastRead, model.readPreferences?.enabled) {
+                if (target == null || model.readPreferences?.enabled != true || !model.live || model.syncingHistory ||
+                    model.messages.alreadyRead(target.messageId, session.lastRead)) return@LaunchedEffect
+                lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                    snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == target.groupId } }
+                        .collectLatest { visible ->
+                            if (visible) {
+                                kotlinx.coroutines.delay(600)
+                                model.markVisibleRead(session.id, target.messageId)
+                            }
+                        }
                 }
             }
             // Follow the conversation unless you scrolled up yourself to read; reaching the bottom resumes following.

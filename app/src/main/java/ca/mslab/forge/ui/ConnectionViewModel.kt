@@ -189,6 +189,50 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         if (result.text("success") == "false") throw IOException(result.text("error") ?: "Server declined the operation")
         return result
     }
+    internal var readPreferences by mutableStateOf<ReadPreferences?>(null)
+        private set
+
+    internal suspend fun enableReadTracking() = requireNotNull(store).enableReadTracking()
+
+    internal suspend fun refreshInbox() {
+        val id = workspace?.id ?: return
+        val data = store ?: return
+        supervisorScope {
+            val settings = async { data.refreshPreferences() }
+            data.refreshWorkspace(id, structure = false)
+            settings.await()
+        }
+    }
+
+    private var readSequence = 0L
+    internal fun markVisibleRead(id: String, messageId: String) {
+        val connection = api ?: return
+        val data = store ?: return
+        val taskId = task?.id ?: return
+        val selected = session ?: return
+        if (readPreferences?.enabled != true || !foreground || !live || syncingHistory || selected.id != id ||
+            messages.alreadyRead(messageId, selected.lastRead)) return
+        val request = ++readSequence
+        val generation = conversationGeneration
+        viewModelScope.launch {
+            try {
+                val cursor = connection.markRead(id, messageId)
+                if (store !== data) return@launch
+                // The server returns its persisted cursor, which can be ahead of our request.
+                if (request == readSequence && generation == conversationGeneration && session?.id == id) {
+                    session = session?.copy(lastRead = cursor)
+                    sessions = sessions.map { if (it.id == id) it.copy(lastRead = cursor) else it }
+                    data.saveCursor(id, cursor)
+                }
+                if (id in tasks.firstOrNull { it.id == taskId }?.summary?.unread.orEmpty())
+                    data.refetchTask(taskId, 500)
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                // Keep the server badge intact on an unsupported endpoint or failed write.
+            }
+        }
+    }
+
     internal fun reloadTask() { task?.id?.let { store?.refetchTask(it, 0) } }
     internal val background = BackgroundWork()
     internal var suggestions by mutableStateOf<List<String>>(emptyList())
@@ -538,7 +582,14 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         val data = store ?: return
         if (changed) { tasks = emptyList(); taskTotal = 0; repositories = emptyMap(); steps = emptyList(); workflows = emptyList() }
         workspaceJob?.cancel()
+        readPreferences = data.readPreferences.value
         workspaceJob = viewModelScope.launch {
+            launch { data.readPreferences.collect { readPreferences = it } }
+            launch {
+                link.state.collectLatest { state ->
+                    if (state == LinkState.Live) runCatching { data.refreshPreferences() }
+                }
+            }
             launch {
                 data.tasks(selected.id).collect { rows ->
                     tasks = rows; taskTotal = rows.size
@@ -1328,7 +1379,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         token = ""; accessCredential = null; savedConfig = null; routeJob?.cancel(); routeLabel = "Offline"; draft = ""; error = null; sendError = null
         toolOutputs = emptyMap(); outputErrors = emptyMap(); loadingOutputs = emptySet()
         drafts.clear(); sendIdentities.clear(); chatImages.evictAll(); cacheNotice = null; logos.clear(); launchOptions = null; usage.clear()
-        workspaceJob?.cancel(); workspaceJob = null; store = null; steps = emptyList(); workflows = emptyList()
+        workspaceJob?.cancel(); workspaceJob = null; store = null; readPreferences = null; steps = emptyList(); workflows = emptyList()
         cache = null
         val previousAttachments = attachmentStore; attachmentStore = null
         val previousPreviews = previewDirectory

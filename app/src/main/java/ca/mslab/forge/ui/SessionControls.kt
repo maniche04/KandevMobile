@@ -11,7 +11,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.mslab.forge.data.AgentSession
@@ -43,7 +42,7 @@ internal fun QueuePanel(model: ConnectionViewModel) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Schedule, null, Modifier.size(16.dp), tint = status.info)
                 Text("${queue.count} queued" + when (queue.status.autoRun) { false -> " · paused"; true -> " · automatic"; null -> " · policy unknown" },
-                    style = MaterialTheme.typography.labelLarge, color = status.info, fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelLarge, color = status.info,
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (entries.size > 1) TextButton(onClick = { queue.sendNow(null) }, enabled = model.live && "all" !in queue.working,
                     contentPadding = PaddingValues(horizontal = 8.dp)) {

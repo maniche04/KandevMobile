@@ -53,7 +53,7 @@ When the server reports background work, the monitor also lists shells, monitors
 
 ## Inbox and task tools
 
-- Open **Inbox** on Home for unread sessions, pending questions, failures, recovery and archived tasks. Open **Archived** to restore a task.
+- Open **Inbox** on Home for **Attention**, **Unread** and **Questions**. Find failures, recovery, hidden questions, history and archived tasks under **More**. Open **More → Archived** to restore a task.
 - In a task, open the overflow menu and choose **Task & developer tools**. Tap the selector at the top to switch tools.
 - **Task** includes editing, dependencies, completion criteria and evidence, placement and attached repositories. Changing or removing a criterion requires a reason and confirmation.
 - **Conversation** includes plan comments and revisions, session forks, primary session selection, usage and activity history. Select plan text to add a comment.
@@ -61,6 +61,12 @@ When the server reports background work, the monitor also lists shells, monitors
 - The message queue shows its delivery policy when available. Visual questions support comparisons, region notes and file uploads. Choosing an answer file uploads it immediately. Sending the answer is a separate step.
 
 Some tools depend on your Kandev version, repository setup and agent provider. Interactive canvases and published HTML previews open in your browser and may require a separate sign-in. Forge does not put its API token in the link.
+
+## Read status across devices
+
+Kandev stores one read position per session. Web and Forge use that position when the unread task dot or unread divider is enabled. If both are off, open **Inbox → Unread → Enable read tracking** to turn on the shared task dot. Earlier visits made with tracking off cannot be reconstructed.
+
+Open the session and let the latest conversation entry come into view to mark it read. Reading one session leaves other sessions in that task alone. Offline devices catch up on reconnect. Completed tasks are hidden from the Unread list by default. Select **Include completed tasks** to see them. Hiding them leaves the server's read positions unchanged.
 
 ## Moving to another phone
 

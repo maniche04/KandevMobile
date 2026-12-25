@@ -12,7 +12,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ca.mslab.forge.data.*
 import ca.mslab.forge.ui.theme.AuraShapes
@@ -142,7 +141,7 @@ internal fun GitFiles(model: ConnectionViewModel, session: String, tab: String, 
             if (files.isEmpty()) Text(if (status == null) "Waiting for Git status" else "No working changes")
             files.forEach { file ->
                 val params = buildJsonObject { put("paths",JsonArray(listOf(JsonPrimitive(file.path)))) }
-                Text(file.path, fontWeight = FontWeight.Bold)
+                Text(file.path, style = MaterialTheme.typography.bodyMedium)
                 FieldsForChange(file)
                 Row {
                     if (!file.staged || file.unstagedChange != null) TextButton({

@@ -27,6 +27,22 @@ class MobileParityTest {
         assertEquals(1, ObservedAgents.from(emptyList()).withJobs(listOf(worker)).count)
     }
 
+    @Test fun monitorCombinesLinkedDetailsAndOnlyFoldsFinishedWork() {
+        val jobs = mapOf(
+            "a" to worker,
+            "b" to obj("""{"work_id":"b","kind":"shell","state":"ended"}"""),
+            "c" to obj("""{"work_id":"c","kind":"shell","state":"failed"}"""),
+            "d" to obj("""{"work_id":"d","kind":"monitor","state":"waiting"}""")
+        )
+        val tracker = trackSubagents(listOf(launch),session,"t",jobs.values)
+        val rows = tracker.monitorEntries(jobs)
+        assertEquals(4, rows.size)
+        assertEquals(launch, rows.single { it.id == "work:a" }.agent?.message)
+        assertEquals("work:b", rows.single { it.history }.id)
+        assertEquals(2, rows.count { it.active })
+        assertEquals(launch, tracker.monitorEntries(emptyMap()).single().agent?.message)
+    }
+
     @Test fun independentWorkerOutlivesTurnAndSettlesOnce() {
         val state = BackgroundWork()
         state.select("s")

@@ -66,6 +66,7 @@ data class TaskStatusSummary(
     @SerialName("unread_session_ids") val unread: List<String> = emptyList(),
     @SerialName("queued_prompt_count") val queuedPrompts: Int = 0,
     @SerialName("active_subagent_count") val subagents: Int? = null,
+    val revision: Long = 0,
 )
 @Serializable
 data class SessionRef(val id: String = "", val state: String = "")
@@ -235,7 +236,10 @@ data class MessageMetadata(val title: String? = null, val status: String? = null
     val attachments: List<MessageAttachment> = emptyList(),
     @SerialName("tool_call_id") val toolCallId: String? = null,
     @SerialName("parent_tool_call_id") val parentToolCallId: String? = null,
-    @SerialName("permission_resolution") val resolution: PermissionResolution? = null)
+    @SerialName("permission_resolution") val resolution: PermissionResolution? = null,
+    @SerialName("script_type") val scriptType: String? = null,
+    @SerialName("recovery_actions") val recoveryActions: JsonElement? = null,
+    val actions: JsonElement? = null)
 /** How a permission request was settled; `source = auto_approve` means a provider policy, not a person. */
 @Serializable
 data class PermissionResolution(val source: String? = null, @SerialName("actor_kind") val actorKind: String? = null,

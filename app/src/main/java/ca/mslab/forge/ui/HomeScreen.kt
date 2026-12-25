@@ -115,6 +115,7 @@ internal fun TaskListScreen(model: ConnectionViewModel, listState: LazyListState
                             repository?.let { model.repositories[it.repositoryId]?.name }, repository?.baseBranch,
                             placed.task.primarySessionId?.let { model.runtimes[it] },
                             showRepository = !model.groupByRepository, openSteps = open,
+                            showUnread = model.readPreferences?.dot == true && model.steps.none { it.id == placed.task.stepId && it.completesTask },
                             onLongPress = { moving = placed.task to null },
                             onMoveToDone = {
                                 moving = placed.task to model.steps.firstOrNull { it.workflowId == placed.task.workflowId && it.completesTask }
@@ -218,7 +219,7 @@ private fun SectionHeader(section: HomeSection, collapsed: Boolean, onToggle: ()
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (section.attention) Icon(Icons.Rounded.BackHand, null, Modifier.size(14.dp), tint = status.warning)
             else Box(Modifier.width(3.dp).height(13.dp).background(accent))
-            Text(section.title.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+            Text(section.title, style = MaterialTheme.typography.labelMedium,
                 color = if (section.attention) status.warning else MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 0.9.sp)
             Text("${section.tasks.size}", style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline)
             section.subtitle?.let {
@@ -236,14 +237,14 @@ private fun SectionHeader(section: HomeSection, collapsed: Boolean, onToggle: ()
 /** Two compact lines (title + time; status · repo · branch · agent · ±lines), a third for live detail. */
 @Composable
 internal fun TaskRowItem(task: TaskSummary, depth: Int, repository: String?, branch: String?, runtime: RuntimeRow?,
-    showRepository: Boolean = true, openSteps: Set<String> = emptySet(), onLongPress: (() -> Unit)? = null,
+    showRepository: Boolean = true, showUnread: Boolean = false, openSteps: Set<String> = emptySet(), onLongPress: (() -> Unit)? = null,
     onMoveToDone: (() -> Unit)? = null, onClick: () -> Unit) {
     val status = task.agentStatus(openSteps)
     val look = statusLook(status)
     val git = task.summary?.git
     val done = status == AgentStatus.Completed || status == AgentStatus.Cancelled
     val meta = buildAnnotatedString {
-        withStyle(SpanStyle(color = look.color, fontWeight = FontWeight.SemiBold)) { append(status.label) }
+        withStyle(SpanStyle(color = look.color)) { append(status.label) }
         if (showRepository && repository != null) { append(" · "); append(repository) }
         if (showRepository && !branch.isNullOrBlank()) { append(" · ⎇ "); append(branch) }
         task.agentName?.takeIf { it.isNotBlank() }?.let { append(" · "); appendInlineContent("agent", "◆"); append(" "); append(it) }
@@ -303,7 +304,7 @@ internal fun TaskRowItem(task: TaskSummary, depth: Int, repository: String?, bra
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (depth > 0) Text("↳", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                        Text(task.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                        Text(task.title, style = MaterialTheme.typography.bodyMedium,
                             color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         Text(relativeTime(task.lastActivityAt), style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline)
@@ -311,7 +312,7 @@ internal fun TaskRowItem(task: TaskSummary, depth: Int, repository: String?, bra
                     Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, inlineContent = agentInline(task.agentProfileId))
                     if (status.working || status == AgentStatus.Approval || status == AgentStatus.Question) SubagentBadge(task)
-                    StatusDetails(task)
+                    StatusDetails(task, showUnread = showUnread && !task.isDone())
                     if (detail != null) Text(detail, style = MaterialTheme.typography.labelMedium, color = look.color,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = if (status.working) ForgeCodeFont else null)
                     if (status == AgentStatus.Finished && onMoveToDone != null) Row(verticalAlignment = Alignment.CenterVertically) {

@@ -77,9 +77,15 @@ internal class ForgeHub(private val app: Application) {
         foreground.value = value
         if (!value) prefetchJob?.cancel()
         updateLink()
-        // Back in the app with the link still up: events kept the database current, so only revalidate
-        // after a longer absence (not after a file picker or a quick app switch).
-        if (returning && link.state.value == LinkState.Live && System.currentTimeMillis() - lastRevalidate > 60_000) revalidate()
+        // Reconcile reads from other devices even on a short switch with a warm socket.
+        if (returning && link.state.value == LinkState.Live) {
+            if (System.currentTimeMillis() - lastRevalidate > 60_000) revalidate()
+            else {
+                val profile = _profile.value ?: return
+                val workspace = workspaceId.value ?: return
+                scope.launch { runCatching { profile.store.refreshWorkspace(workspace, structure = false) } }
+            }
+        }
     }
 
     @Volatile private var lastRevalidate = 0L
