@@ -31,6 +31,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -48,10 +54,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import ca.mslab.forge.ui.theme.Appearance
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import ca.mslab.forge.ui.theme.AuraShapes
-import ca.mslab.forge.ui.theme.ForgeBodyFace
 import ca.mslab.forge.ui.theme.ForgeCodeFont
 import ca.mslab.forge.ui.theme.ForgeTheme
 
@@ -151,6 +155,7 @@ internal fun withFileLinks(text: CharSequence, open: (String) -> Unit, color: In
 /** Markdown split so tables can render natively: spans can't lay out wide tables on a phone. */
 internal sealed interface MarkdownBlock {
     data class Prose(val text: String) : MarkdownBlock
+    data class Code(val source: String, val lines: Int, val language: String) : MarkdownBlock
     data class Table(val header: List<String>, val rows: List<List<String>>) : MarkdownBlock
 }
 
@@ -163,19 +168,41 @@ private fun tableCells(line: String): List<String> {
 }
 
 /** Finds GFM tables outside fenced code; everything else stays as prose for the span renderer. */
-internal fun markdownBlocks(content: String): List<MarkdownBlock> {
-    if (!content.contains('|')) return listOf(MarkdownBlock.Prose(content))
+internal fun markdownBlocks(content: String, foldCode: Boolean = false): List<MarkdownBlock> {
+    if (!content.contains('|') && !(foldCode && ("```" in content || "~~~" in content))) return listOf(MarkdownBlock.Prose(content))
     val lines = content.lines()
     val blocks = mutableListOf<MarkdownBlock>()
     val prose = StringBuilder()
     fun flush() { if (prose.isNotBlank()) blocks += MarkdownBlock.Prose(prose.toString().trim('\n')); prose.clear() }
-    var fenced = false
     var i = 0
     while (i < lines.size) {
         val line = lines[i]
-        if (line.trimStart().startsWith("```") || line.trimStart().startsWith("~~~")) fenced = !fenced
+        val trimmed = line.trimStart()
+        val marker = trimmed.firstOrNull()
+        if (marker == '`' || marker == '~') {
+            val fence = trimmed.takeWhile { it == marker }
+            if (fence.length >= 3) {
+                // A fence may still be open while a reply is streaming.
+                var end = i + 1
+                while (end < lines.size) {
+                    val closer = lines[end].trim()
+                    if (closer.startsWith(fence) && closer.all { it == marker }) break
+                    end++
+                }
+                val count = end - i - 1
+                val source = lines.subList(i, (end + 1).coerceAtMost(lines.size)).joinToString("\n")
+                if (foldCode && (count >= 6 || source.length > 400)) {
+                    flush()
+                    val language = trimmed.drop(fence.length).trim().substringBefore(' ')
+                        .takeIf { it.length <= 24 && it.all { c -> c.isLetterOrDigit() || c in "+#-_" } }.orEmpty()
+                    blocks += MarkdownBlock.Code(source, count, language)
+                } else prose.append(source).append('\n')
+                i = end + 1
+                continue
+            }
+        }
         val next = lines.getOrNull(i + 1)
-        if (!fenced && line.contains('|') && next != null && next.contains('|') && TABLE_DIVIDER.matches(next)) {
+        if (line.contains('|') && next != null && next.contains('|') && TABLE_DIVIDER.matches(next)) {
             val header = tableCells(line)
             var j = i + 2
             val rows = mutableListOf<List<String>>()
@@ -193,8 +220,9 @@ internal fun markdownBlocks(content: String): List<MarkdownBlock> {
 }
 
 @Composable
-internal fun MarkdownText(content: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, selectable: Boolean = true) {
-    val blocks = remember(content) { markdownBlocks(content) }
+internal fun MarkdownText(content: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, selectable: Boolean = true,
+    foldCode: Boolean = false) {
+    val blocks = remember(content, foldCode) { markdownBlocks(content, foldCode) }
     if (blocks.size == 1 && blocks[0] is MarkdownBlock.Prose) { ProseText(content, modifier, maxLines, selectable); return }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Collapsed long messages show their opening prose only.
@@ -203,6 +231,21 @@ internal fun MarkdownText(content: String, modifier: Modifier = Modifier, maxLin
             when (block) {
                 is MarkdownBlock.Prose -> ProseText(block.text, Modifier.fillMaxWidth(), maxLines, selectable)
                 is MarkdownBlock.Table -> MarkdownTable(block)
+                is MarkdownBlock.Code -> {
+                    var open by rememberSaveable { mutableStateOf(false) }
+                    val action = if (open) "Hide" else "Show"
+                    val label = block.language.ifBlank { "code" }
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { open = !open },
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
+                        Text("$action $label · ${block.lines} " + if (block.lines == 1) "line" else "lines",
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    }
+                    if (open) ProseText(block.source, Modifier.fillMaxWidth(), Int.MAX_VALUE, selectable)
+                }
             }
         }
     }
@@ -273,27 +316,14 @@ private fun ProseText(content: String, modifier: Modifier = Modifier, maxLines: 
     val codeFg = scheme.onSurface.copy(alpha = 0.94f).toArgb()
     val ruleColor = scheme.outlineVariant.toArgb()
     val opener = LocalFileOpener.current
-    val appearance = remember(context) { Appearance.get(context) }
-    val bodyFace by appearance.bodyFace.collectAsStateWithLifecycle()
-    val serifReplies by appearance.serifReplies.collectAsStateWithLifecycle()
     val replySizeSp = (ForgeTheme.replyText.fontSize.value * 0.92f).coerceIn(12f, 22f)
     val codeSizePx = with(density) { (replySizeSp * 0.84f).dp.toPx().toInt() }.coerceAtLeast(24)
     val reading = ForgeTheme.readingLayout
-    val fontRes = remember(bodyFace, serifReplies) {
-        if (serifReplies) R.font.source_serif_4
-        else when (bodyFace) {
-            ForgeBodyFace.Sora -> R.font.sora_regular
-            ForgeBodyFace.SourceSans -> R.font.source_sans_3
-            ForgeBodyFace.DmSans -> R.font.dm_sans
-            ForgeBodyFace.SpaceGrotesk -> R.font.space_grotesk
-            ForgeBodyFace.Hanken -> R.font.hanken_grotesk
-            ForgeBodyFace.SourceSerif -> R.font.source_serif_4
-            ForgeBodyFace.System -> null
-        }
-    }
-    val resolvedTypeface = remember(context, fontRes) {
-        fontRes?.let { context.resources.getFont(it) } ?: android.graphics.Typeface.SANS_SERIF
-    }
+    // Resolve the actual normal weight. Some variable font files default to their thinnest cut.
+    val resolvedTypeface = LocalFontFamilyResolver.current.resolve(
+        fontFamily = ForgeTheme.replyText.fontFamily,
+        fontWeight = FontWeight.Normal,
+    ).value as android.graphics.Typeface
     val rendered by produceState<CharSequence>(
         renderer.cached(content, codeBg, codeFg, codeSizePx) ?: content,
         renderer, content, opener, codeBg, codeFg, codeSizePx,

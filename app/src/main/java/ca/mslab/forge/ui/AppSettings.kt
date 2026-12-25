@@ -5,8 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -104,7 +103,16 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
             item(key = "backdrop") {
                 SettingsCard {
                     // Preview only the selection so opening Settings needn't decode every full-size engraving.
-                    ForgeBackdrop(Modifier.height(96.dp).clip(AuraShapes.panel), style = backdrop) {}
+                    ForgeBackdrop(Modifier.height(132.dp).clip(AuraShapes.panel), style = backdrop) {}
+                    if (backdrop.drawable == null && backdrop != ForgeBackdropStyle.Clean) {
+                        Text("Edge artwork strength", style = MaterialTheme.typography.labelLarge)
+                        DiagonalSegmentBar(
+                            options = BackdropStrength.entries.map { it.name },
+                            selected = ForgeTheme.state.backdropStrength.ordinal,
+                            onSelect = { i -> haptics.tick(); appearance.chooseBackdropStrength(BackdropStrength.entries[i]) },
+                            height = 48.dp,
+                        )
+                    }
                     ForgeBackdropStyle.entries.chunked(2).forEach { pair ->
                         DiagonalSegmentBar(
                             options = pair.map { it.label },
@@ -192,13 +200,18 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
 
     if (pickingFace) {
         ModalBottomSheet(onDismissRequest = { pickingFace = false }, shape = AuraShapes.sheet) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp).selectableGroup()) {
-                Text(
-                    "Typeface",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                )
-                ForgeBodyFace.entries.forEach { option ->
+            LazyColumn(
+                Modifier.fillMaxWidth().selectableGroup(),
+                contentPadding = PaddingValues(bottom = 28.dp),
+            ) {
+                item {
+                    Text(
+                        "Typeface",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    )
+                }
+                items(ForgeBodyFace.entries, key = { it.name }) { option ->
                     val chosen = option == face
                     Row(
                         Modifier
@@ -214,17 +227,19 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(option.label, style = MaterialTheme.typography.titleSmall, fontFamily = option.family)
-                            Text(option.detail, style = MaterialTheme.typography.bodySmall, fontFamily = option.family, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Agent 01 · Review PR #128 · 3 files", style = MaterialTheme.typography.bodyMedium, fontFamily = option.family, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (chosen) Icon(Icons.Rounded.Check, "Selected", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
-                Text(
-                    "Sora applies to headings and body text. Other faces pair with Space Grotesk headings.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                )
+                item {
+                    Text(
+                        "Sora applies to headings and body text. Other faces pair with Space Grotesk headings.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                    )
+                }
             }
         }
     }

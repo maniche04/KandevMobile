@@ -78,6 +78,12 @@ import ca.mslab.forge.R
  * so you can pair any colour family with any backdrop.
  */
 enum class ForgeBackdropStyle(val label: String, val detail: String, @DrawableRes val drawable: Int?) {
+    Aurora("Aurora", "Layered ribbons of light across the top", null),
+    Tide("Tide", "Flowing contour lines above the conversation", null),
+    Summit("Summit", "Overlapping mountain ridges along the bottom", null),
+    Relay("Relay", "A constellation of linked agents across the top", null),
+    Prism("Prism", "Faceted glass in the upper right corner", null),
+    Pulse("Pulse", "A rhythm of vertical bars along the bottom", null),
     Monolith("Monolith", "Engraved architectural prism sunburst & astrolabe rings", R.drawable.art_forge_monolith),
     Scanline("Scanline", "CRT halftone scanline forged wave & targeting reticle", R.drawable.art_forge_scanline),
     Silicon("Silicon", "Engraved processor die & 45° routed bus cathedral", R.drawable.art_forge_silicon),
@@ -221,32 +227,42 @@ fun ForgeBackdrop(
                     ),
             )
         } else if (style != ForgeBackdropStyle.Clean) {
-            val bottom = style == ForgeBackdropStyle.Dusk
-            val opacity = (if (isDark) 0.15f else 0.10f) * (if (chatVeil) 0.65f else 1f)
-            Canvas(
-                Modifier.align(if (bottom) Alignment.BottomCenter else Alignment.TopCenter)
-                    .fillMaxWidth().fillMaxHeight(if (bottom) 0.18f else 0.28f).clipToBounds(),
-            ) {
-                val tint = glow.copy(alpha = opacity)
-                val clear = glow.copy(alpha = 0f)
-                when (style) {
-                    ForgeBackdropStyle.Halo -> drawRect(
-                        Brush.radialGradient(listOf(tint, clear), Offset(size.width, 0f), size.height),
-                    )
-                    ForgeBackdropStyle.Orbit -> {
-                        val radius = size.minDimension
-                        for (i in 1..6) {
-                            drawCircle(
-                                glow.copy(alpha = opacity * (7 - i) / 6f),
-                                radius * (0.24f + i * 0.12f),
-                                center = Offset.Zero,
-                                style = Stroke(width = 1.dp.toPx()),
-                            )
+            val strength = ForgeTheme.state.backdropStrength.factor
+            val bottom = style == ForgeBackdropStyle.Dusk || style == ForgeBackdropStyle.Summit || style == ForgeBackdropStyle.Pulse
+            val height = when (style) {
+                ForgeBackdropStyle.Dusk -> 0.18f
+                ForgeBackdropStyle.Halo, ForgeBackdropStyle.Orbit -> 0.28f
+                else -> 0.38f
+            }
+            val edge = Modifier.align(if (bottom) Alignment.BottomCenter else Alignment.TopCenter)
+                .fillMaxWidth().fillMaxHeight(height).clipToBounds()
+            val intensity = strength * (if (chatVeil) 0.68f else 1f)
+            if (style == ForgeBackdropStyle.Halo || style == ForgeBackdropStyle.Orbit || style == ForgeBackdropStyle.Dusk) {
+                val opacity = (if (isDark) 0.15f else 0.10f) * intensity
+                Canvas(edge) {
+                    val tint = glow.copy(alpha = opacity)
+                    val clear = glow.copy(alpha = 0f)
+                    when (style) {
+                        ForgeBackdropStyle.Halo -> drawRect(
+                            Brush.radialGradient(listOf(tint, clear), Offset(size.width, 0f), size.height),
+                        )
+                        ForgeBackdropStyle.Orbit -> {
+                            val radius = size.minDimension
+                            for (i in 1..6) {
+                                drawCircle(
+                                    glow.copy(alpha = opacity * (7 - i) / 6f),
+                                    radius * (0.24f + i * 0.12f),
+                                    center = Offset.Zero,
+                                    style = Stroke(width = 1.dp.toPx()),
+                                )
+                            }
                         }
+                        ForgeBackdropStyle.Dusk -> drawRect(Brush.verticalGradient(listOf(clear, tint)))
+                        else -> Unit
                     }
-                    ForgeBackdropStyle.Dusk -> drawRect(Brush.verticalGradient(listOf(clear, tint)))
-                    else -> Unit
                 }
+            } else {
+                Box(edge.edgeArt(style, glow, (if (isDark) 0.44f else 0.33f) * intensity))
             }
         } else {
             Box(

@@ -71,6 +71,35 @@ internal object AgentNotifications {
     private val SUCCESS = Color.rgb(0x2F, 0x7A, 0x4F)
     private val FAILURE = Color.rgb(0xC8, 0x39, 0x4D)
 
+    private const val MODE_KEY = "notification_mode"
+    private val selectedMode = MutableStateFlow(NotificationMode.Live)
+    val mode = selectedMode.asStateFlow()
+
+    @Synchronized
+    fun chooseMode(context: Context, selection: NotificationMode) {
+        context.getSharedPreferences("forge-ui", Context.MODE_PRIVATE).edit()
+            .putString(MODE_KEY, selection.name).apply()
+        selectedMode.value = selection
+        if (!selection.showProgress) {
+            AgentMonitorService.stop(context)
+            livePosted.clear()
+        }
+        if (!selection.allows(AlertKind.NeedsYou)) needsYou.clear()
+        clearMuted(context, selection)
+    }
+
+    private fun clearMuted(context: Context, selection: NotificationMode) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        for (notice in manager.activeNotifications) {
+            val muted = when (notice.notification.channelId) {
+                CHANNEL_LIVE -> !selection.showProgress
+                CHANNEL_ATTENTION -> !selection.allows(AlertKind.NeedsYou)
+                else -> false
+            }
+            if (muted) manager.cancel(notice.tag, notice.id)
+        }
+    }
+
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannels(listOf(
@@ -121,6 +150,9 @@ internal object AgentNotifications {
     /** Watches the database while the link is live and keeps the foreground monitor alive while agents work. */
     fun start(context: Context, hub: ForgeHub) {
         val app = context.applicationContext
+        selectedMode.value = NotificationMode.of(app.getSharedPreferences("forge-ui", Context.MODE_PRIVATE)
+            .getString(MODE_KEY, null))
+        clearMuted(app, mode.value)
         // A new process has no live link yet: progress notifications left by a previous one are stale.
         app.getSystemService(NotificationManager::class.java).let { manager ->
             manager.activeNotifications.filter { it.notification.channelId == CHANNEL_LIVE && it.tag?.startsWith("live:") == true }
@@ -136,10 +168,12 @@ internal object AgentNotifications {
                 // The background deadline survives changes to task membership and repeated retries.
                 hub.foreground.collectLatest { visible ->
                     val started = android.os.SystemClock.elapsedRealtime()
-                    combine(work, push, online, ::MonitorState).distinctUntilChanged().collectLatest { state ->
+                    combine(work, push, online, mode) { working, paired, connected, preference ->
+                        MonitorState(working, paired, connected, preference.showProgress)
+                    }.distinctUntilChanged().collectLatest { state ->
                         val elapsed = android.os.SystemClock.elapsedRealtime() - started
                         val remaining = state.remaining(visible, elapsed)
-                        if (visible && state.working && !state.push && state.online) AgentMonitorService.ensure(app)
+                        if (visible && state.shouldStart) AgentMonitorService.ensure(app)
                         if (remaining != null) {
                             delay(remaining)
                             AgentMonitorService.stop(app)
@@ -154,7 +188,10 @@ internal object AgentNotifications {
                 if (profile == null) return@collectLatest
                 val dao = profile.database.dao()
                 var previous: Map<String, Seen>? = null
-                combine(dao.activeTasks(), dao.runtimes(), hub.link.state) { active, runtimes, link -> Triple(active, runtimes, link) }
+                combine(dao.activeTasks(), dao.runtimes(), hub.link.state, mode) { active, runtimes, link, _ ->
+                    // Re-render on preference changes even if the task snapshot is unchanged.
+                    Triple(active, runtimes, link)
+                }
                     .conflate()
                     .collect { (active, runtimes, link) ->
                         val running = active.filter { it.needsMonitor }
@@ -239,19 +276,23 @@ internal object AgentNotifications {
      */
     fun fromPush(context: Context, kind: AlertKind, taskId: String, sessionId: String?, workspaceId: String?, title: String,
         body: String, agent: String?, profileId: String?, model: String?, agentType: String?, timestamp: Long): String {
+        if (!mode.value.allows(kind)) return "not shown (finished only)"
         val key = eventKey(taskId, kind)
         pushedAt[key] = System.currentTimeMillis()
         if (!canPost(context)) return "not shown (notifications are off)"
         val local = fallbackAt.remove(key)
         val sameEvent = local != null && kotlin.math.abs(local - timestamp) < 60_000
         if (sameEvent && !isShowing(context, taskId)) return "not shown (the app showed it first; dismissed)"
-        post(context, kind, taskId, sessionId, workspaceId, title, body, agent, profileId, model, agentType, timestamp, quiet = sameEvent)
+        if (!post(context, kind, taskId, sessionId, workspaceId, title, body, agent, profileId, model, agentType, timestamp, quiet = sameEvent))
+            return "not shown (notifications muted)"
         return if (sameEvent) "updated quietly (the app showed it first)" else "shown"
     }
 
     /** Posts live notifications whose visible content changed; returns whether anything was posted. */
+    @Synchronized
     private fun renderLive(context: Context, running: List<TaskRow>, runtimes: Map<String, RuntimeRow>, hub: ForgeHub): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)
+        if (!mode.value.showProgress) return false
         val shown = manager.activeNotifications.filter { it.notification.channelId == CHANNEL_LIVE && it.id != SUMMARY_ID }.map { it.tag }.toSet()
         val keep = mutableSetOf<String>()
         var posted = false
@@ -358,7 +399,7 @@ internal object AgentNotifications {
     private suspend fun alert(context: Context, hub: ForgeHub, row: TaskRow, kind: AlertKind, runtimes: List<RuntimeRow>,
         eventAt: Long, session: String? = null) {
         val task = row.toTask() ?: return
-        if (hub.visibleTask.value == task.id) return
+        if (hub.visibleTask.value == task.id || !mode.value.allows(kind)) return
         val sessionId = session ?: task.primarySessionId
         val runtime = runtimes.firstOrNull { it.sessionId == sessionId }
         val dao = hub.profile.value?.database?.dao()
@@ -369,8 +410,8 @@ internal object AgentNotifications {
             AlertKind.TurnFinished -> recent.lastOrNull { it.author == "agent" && it.type in setOf("message", "content") }?.content
                 ?: sessionId?.let { hub.profile.value?.store?.lastAgentReply(it) } ?: runtime?.activity ?: "Finished its turn"
         }
-        post(context, kind, task.id, sessionId, row.workspaceId, task.title, body, task.agentName,
-            profileId = task.agentProfileId)
+        if (!post(context, kind, task.id, sessionId, row.workspaceId, task.title, body, task.agentName,
+                profileId = task.agentProfileId)) return
         fallbackAt[eventKey(task.id, kind)] = eventAt
         if (ca.mslab.forge.push.RelayClient.get(context).status.value.registered)
             ca.mslab.forge.push.PushLog.add(context, ca.mslab.forge.push.PushEntry(System.currentTimeMillis(), "App",
@@ -379,10 +420,11 @@ internal object AgentNotifications {
     }
 
     /** Live monitoring and push use the same layout, identity, actions and replacement key. */
+    @Synchronized
     fun post(context: Context, kind: AlertKind, taskId: String, sessionId: String?, workspaceId: String?, title: String,
         body: String, agent: String?, profileId: String? = null, model: String? = null, agentType: String? = null,
-        timestamp: Long = System.currentTimeMillis(), quiet: Boolean = false) {
-        if (!canPost(context)) return
+        timestamp: Long = System.currentTimeMillis(), quiet: Boolean = false): Boolean {
+        if (!canPost(context) || !mode.value.allows(kind)) return false
         if (kind == AlertKind.NeedsYou) needsYou[taskId] = true
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.cancel("live:$taskId", 0)
@@ -417,6 +459,7 @@ internal object AgentNotifications {
         }
         builder.setAutoCancel(true).setContentIntent(open).setOnlyAlertOnce(quiet)
         manager.notify("alert:$taskId", 0, builder.build())
+        return true
     }
 
     private fun noticeExtras(turn: LastTurn) = Bundle().apply {

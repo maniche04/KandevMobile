@@ -26,6 +26,7 @@ data class ForgeThemeState(
     val reducedMotion: Boolean,
     val density: ForgeDensity,
     val backdrop: ForgeBackdropStyle,
+    val backdropStrength: BackdropStrength,
     val spectrumRim: Boolean,
     val readingLayout: Boolean,
 )
@@ -43,6 +44,7 @@ private val LocalForgeTheme = staticCompositionLocalOf<ForgeThemeState> {
         reducedMotion = false,
         density = ForgeDensity.Comfortable,
         backdrop = ForgeBackdropStyle.Monolith,
+        backdropStrength = BackdropStrength.Medium,
         spectrumRim = true,
         readingLayout = false,
     )
@@ -69,6 +71,7 @@ fun ForgeTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     palette: ForgePalette = ForgePalette.Solstice,
     backdrop: ForgeBackdropStyle = ForgeBackdropStyle.Monolith,
+    backdropStrength: BackdropStrength = BackdropStrength.Medium,
     spectrumRim: Boolean = true,
     bodyFace: ForgeBodyFace = ForgeBodyFace.Sora,
     serifReplies: Boolean = false,
@@ -87,7 +90,7 @@ fun ForgeTheme(
     }
     val scheme = remember(palette, darkTheme) { ForgePalettes.scheme(palette, darkTheme) }
     val typography = remember(bodyFace, textSize) { forgeTypographyFor(bodyFace, textSize.scale) }
-    val state = remember(palette, darkTheme, reducedMotion, bodyFace, serifReplies, textSize, replySize, density, backdrop, spectrumRim, readingLayout, typography) {
+    val state = remember(palette, darkTheme, reducedMotion, bodyFace, serifReplies, textSize, replySize, density, backdrop, backdropStrength, spectrumRim, readingLayout, typography) {
         ForgeThemeState(
             palette = palette,
             status = ForgePalettes.status(palette, darkTheme),
@@ -98,6 +101,7 @@ fun ForgeTheme(
             reducedMotion = reducedMotion,
             density = density,
             backdrop = backdrop,
+            backdropStrength = backdropStrength,
             spectrumRim = spectrumRim,
             readingLayout = readingLayout,
         )

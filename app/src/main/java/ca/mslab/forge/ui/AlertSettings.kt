@@ -8,6 +8,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.*
@@ -24,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ca.mslab.forge.notify.AgentNotifications
+import ca.mslab.forge.notify.NotificationMode
 import ca.mslab.forge.push.PushEntry
 import ca.mslab.forge.push.PushLog
 import ca.mslab.forge.push.RelayClient
@@ -38,6 +42,9 @@ import org.unifiedpush.android.connector.UnifiedPush
 @Composable
 internal fun NotificationSettings() {
     val context = LocalContext.current
+    val mode by AgentNotifications.mode.collectAsStateWithLifecycle()
+    val relay = remember { RelayClient.get(context) }
+    val status by relay.status.collectAsStateWithLifecycle()
     var allowed by remember { mutableStateOf(AgentNotifications.canPost(context)) }
     var promoted by remember { mutableStateOf(canPromote(context)) }
     LifecycleResumeEffect(Unit) {
@@ -47,14 +54,34 @@ internal fun NotificationSettings() {
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
     SettingsCard {
         SettingsRow(if (allowed) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
-            "Agent notifications", if (allowed) "Live progress, needs-you alerts and finished turns" else "Off — you won't hear from your agents",
+            "Agent notifications", if (allowed) mode.label else "Off — you won't hear from your agents",
             ok = allowed) {
             if (!allowed) TextButton(onClick = {
                 if (Build.VERSION.SDK_INT >= 33) request.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                 else context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
             }) { Text("Allow") }
         }
-        if (Build.VERSION.SDK_INT >= 36) {
+        Column(Modifier.selectableGroup()) {
+            NotificationMode.entries.forEach { option ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .selectable(mode == option, role = Role.RadioButton) { AgentNotifications.chooseMode(context, option) }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    RadioButton(selected = mode == option, onClick = null)
+                    Column(Modifier.weight(1f)) {
+                        Text(option.label, style = MaterialTheme.typography.titleSmall)
+                        Text(option.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        if (!mode.showProgress && !status.registered) {
+            InfoNotice("Live monitoring is off. Pair alerts when away to receive notifications after leaving Forge.")
+        }
+        if (mode.showProgress && Build.VERSION.SDK_INT >= 36) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             SettingsRow(Icons.Rounded.Bolt, "Live Updates",
                 if (promoted) "Running agents show in the status bar and on the lock screen" else "Allow to pin agent progress to the status bar",

@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
             val mode by appearance.mode.collectAsStateWithLifecycle()
             val palette by appearance.palette.collectAsStateWithLifecycle()
             val backdrop by appearance.backdrop.collectAsStateWithLifecycle()
+            val backdropStrength by appearance.backdropStrength.collectAsStateWithLifecycle()
             val spectrumRim by appearance.spectrumRim.collectAsStateWithLifecycle()
             val bodyFace by appearance.bodyFace.collectAsStateWithLifecycle()
             val serifReplies by appearance.serifReplies.collectAsStateWithLifecycle()
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity() {
                 darkTheme = dark,
                 palette = palette,
                 backdrop = backdrop,
+                backdropStrength = backdropStrength,
                 spectrumRim = spectrumRim,
                 bodyFace = bodyFace,
                 serifReplies = serifReplies,

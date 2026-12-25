@@ -31,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,8 +45,8 @@ import ca.mslab.forge.data.ChatMessage
 import ca.mslab.forge.data.PendingInput
 import ca.mslab.forge.data.approvalsByToolCall
 import ca.mslab.forge.data.isAutoApproved
+import ca.mslab.forge.data.isDeniedPermission
 import ca.mslab.forge.data.isOpenPermission
-import ca.mslab.forge.data.isImagePath
 import ca.mslab.forge.data.isOpenableFilePath
 import ca.mslab.forge.data.toolFilePath
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -68,6 +67,12 @@ import ca.mslab.forge.data.WorkspaceTab
 import ca.mslab.forge.data.conversationGroups
 import ca.mslab.forge.data.imageReadPath
 import ca.mslab.forge.data.isToolMessage
+import ca.mslab.forge.data.isThreadStep
+import ca.mslab.forge.data.isStandaloneRichTool
+import ca.mslab.forge.data.stepFailed
+import ca.mslab.forge.data.stepLabel
+import ca.mslab.forge.data.stepSettled
+import ca.mslab.forge.data.stepSummary
 import ca.mslab.forge.data.outgoingAnchor
 import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
@@ -83,11 +88,10 @@ import ca.mslab.forge.ui.theme.VeiledPanel
 import ca.mslab.forge.ui.theme.providerAccentColor
 import java.time.Instant
 
-/** Chat scroll position and expanded groups; held above the tabs so a trip to Files keeps your place. */
+/** Chat scroll position; held above the tabs so a trip to Files keeps your place. */
 @Stable
 internal class ChatViewState {
     val list = LazyListState()
-    var expandedGroups by mutableStateOf(emptySet<String>())
     var following by mutableStateOf(true)
 }
 
@@ -499,7 +503,7 @@ private fun ConversationContent(
         key(session.id) {
             val listState = chat.list
             val scope = rememberCoroutineScope()
-            var expandedGroups by chat::expandedGroups
+            var detailId by rememberSaveable { mutableStateOf<String?>(null) }
             val outgoing = model.pendingOutgoing
             // Settled approvals become a badge on their tool row instead of a duplicate card.
             val groups = remember(model.messages, outgoing) {
@@ -508,10 +512,14 @@ private fun ConversationContent(
             // A sent prompt keeps its place in the thread; replies that stream in before Kandev's copy go below it.
             val outgoingAt = remember(groups, outgoing) { outgoing.groupBy { outgoingAnchor(groups, it.after) } }
             val approvals = remember(model.messages) { approvalsByToolCall(model.messages) }
-            // While the agent works, its latest step opens by itself so you can follow along; it folds once the next one starts.
             val working = session.state in setOf("RUNNING", "STARTING")
             val liveId = if (!working) null else groups.lastOrNull()?.messages?.lastOrNull()
-                ?.takeIf { isToolMessage(it) || it.type == "thinking" }?.id
+                ?.takeIf { it.isThreadStep && !it.stepSettled }?.id
+            detailId?.let { id ->
+                groups.firstOrNull { group -> group.messages.any { it.id == id } }?.let { group ->
+                    StepSheet(group.messages, id, liveId, approvals, model) { detailId = null }
+                }
+            }
             // Follow the conversation unless you scrolled up yourself to read; reaching the bottom resumes following.
             var following by chat::following
             LaunchedEffect(listState) {
@@ -528,8 +536,10 @@ private fun ConversationContent(
                 if (reversedIdx >= 0) {
                     following = false
                     val g = groups.asReversed()[reversedIdx]
-                    if (g.messages.size > 1) expandedGroups = expandedGroups + g.id
-                    listState.animateScrollToItem(reversedIdx)
+                    val hit = g.messages.first { it.id == target }
+                    if (hit.isThreadStep && !isStandaloneRichTool(hit)) detailId = target
+                    val sentAbove = outgoingAt.filterKeys { it >= groups.lastIndex - reversedIdx }.values.sumOf { it.size }
+                    listState.animateScrollToItem(reversedIdx + sentAbove)
                 }
                 onJumpHandled()
             }
@@ -538,26 +548,17 @@ private fun ConversationContent(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     groups.asReversed().forEachIndexed { index, group ->
                         outgoingAt[groups.size - 1 - index]?.let { sent -> items(sent.asReversed(), key = { "out:${it.id}" }) { OutgoingBubble(it) } }
-                        if (group.messages.size > 1 && isToolMessage(group.messages.first())) {
-                            val expanded = expandedGroups.contains(group.id)
-                            if (expanded) items(group.messages.asReversed(), key = { it.id }) { MessageCard(it, model, true, approvals, it.id == liveId, onOpenWalkthrough) }
-                            // A folded group still shows the step running right now, under its header.
-                            else group.messages.lastOrNull()?.takeIf { it.id == liveId }?.let { current ->
-                                item(key = current.id) { MessageCard(current, model, true, approvals, true, onOpenWalkthrough) }
-                            }
-                            item(key = "group:${group.id}") {
-                                ToolGroupHeader(group.messages, expanded) {
-                                    expandedGroups = if (expanded) expandedGroups - group.id else expandedGroups + group.id
-                                }
-                            }
-                        } else {
-                            // Agent name/time only where the speaker changes, to keep the thread dense.
-                            val older = groups.getOrNull(groups.size - 2 - index)?.messages?.lastOrNull()
-                            val afterSent = outgoingAt.containsKey(groups.size - 2 - index)
-                            items(group.messages.asReversed(), key = { it.id }) { message ->
-                                MessageCard(message, model, older == null || afterSent || older.author != message.author || isToolMessage(older), approvals,
-                                    message.id == liveId, onOpenWalkthrough)
-                            }
+                        val message = group.messages.first()
+                        val previousIndex = groups.size - 2 - index
+                        // Activity between two replies from the same speaker doesn't need another avatar.
+                        val olderIndex = if (groups.getOrNull(previousIndex)?.messages?.first()?.isThreadStep == true)
+                            previousIndex - 1 else previousIndex
+                        val older = groups.getOrNull(olderIndex)?.messages?.lastOrNull()
+                        val header = older == null || outgoingAt.containsKey(previousIndex) || outgoingAt.containsKey(olderIndex) ||
+                            older.author != message.author || older.turnId != message.turnId || older.requestsInput
+                        item(key = group.id) {
+                            MessageCard(group.messages, model, header, approvals, group.messages.last().id == liveId,
+                                onOpenWalkthrough, onStep = { detailId = group.messages.last().id })
                         }
                     }
                     outgoingAt[-1]?.let { sent -> items(sent.asReversed(), key = { "out:${it.id}" }) { OutgoingBubble(it) } }
@@ -598,7 +599,7 @@ private fun ConversationContent(
 }
 
 /**
- * While the agent works: what it is doing right now, for how long, its plan progress, and Stop —
+ * While the agent works: elapsed time, plan progress, and Stop —
  * right above the composer, where your thumb already is.
  */
 @Composable
@@ -606,10 +607,6 @@ private fun WorkingBar(model: ConnectionViewModel, session: ca.mslab.forge.data.
     val status = ForgeTheme.status
     val runtime = model.runtimes[session.id]
     val controller = model.sessionActions
-    val doing = remember(model.messages, runtime?.activity) {
-        model.messages.lastOrNull { it.author != "user" }?.let { ca.mslab.forge.data.sync.activityLine(it) }?.takeIf { it.isNotBlank() }
-            ?: runtime?.activity?.takeIf { it.isNotBlank() } ?: "Starting…"
-    }
     val started = model.turnStartedAt
     val elapsed by produceState("", started) {
         val since = started?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return@produceState
@@ -625,22 +622,17 @@ private fun WorkingBar(model: ConnectionViewModel, session: ca.mslab.forge.data.
     var expanded by rememberSaveable { mutableStateOf(false) }
     Surface(color = status.infoContainer.copy(alpha = 0.55f)) {
         Column(Modifier.fillMaxWidth()) {
-            LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = status.info, trackColor = Color.Transparent)
             Row(Modifier.fillMaxWidth().clickable(enabled = todos.isNotEmpty()) { expanded = !expanded }
                 .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PulseDot(status.info, size = 8.dp)
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(if (session.cancellationPending) "Stopping…" else if (session.activity == "background") "Background work" else "Working", style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold, color = status.info)
-                        if (elapsed.isNotEmpty()) Text(elapsed, style = MaterialTheme.typography.labelMedium, fontFamily = ForgeCodeFont,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (todos.isNotEmpty()) Text("· ${todos.count { it.status == "completed" }}/${todos.size} steps",
-                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text(doing, style = MaterialTheme.typography.labelMedium, fontFamily = ForgeCodeFont, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface)
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(if (session.cancellationPending) "Stopping…" else if (session.activity == "background") "Background work" else "Working", style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold, color = status.info)
+                    if (elapsed.isNotEmpty()) Text(elapsed, style = MaterialTheme.typography.labelMedium, fontFamily = ForgeCodeFont,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (todos.isNotEmpty()) Text("· ${todos.count { it.status == "completed" }}/${todos.size} steps",
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 // Interrupts this turn only; the agent stays up, so you can steer it with your next message.
                 if (controller.offers(SessionAction.Interrupt)) TextButton(onClick = { controller.perform(SessionAction.Interrupt) },
@@ -776,24 +768,78 @@ private fun Composer(model: ConnectionViewModel, session: ca.mslab.forge.data.Ag
     }
 }
 
+/** One quiet line in the transcript. The sheet owns all commands and streaming output. */
 @Composable
-private fun ToolGroupHeader(messages: List<ChatMessage>, expanded: Boolean, onToggle: () -> Unit) {
-    Surface(
-        Modifier.fillMaxWidth().clickable(onClick = onToggle),
-        shape = AuraShapes.chip,
-        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.86f),
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+private fun StepSummaryRow(steps: List<ChatMessage>, live: Boolean, approved: Boolean, onOpen: () -> Unit) {
+    val last = steps.last()
+    val failures = steps.count { it.stepFailed }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val label = stepSummary(steps, live)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(AuraShapes.chip)
+            .clickable(onClickLabel = "Show step details", onClick = onOpen).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(Icons.Rounded.Build, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("${messages.size} tool calls", style = MaterialTheme.typography.labelMedium)
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                messages.map { toolIcon(it) }.distinct().take(5).forEach {
-                    Icon(it, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (live) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = ForgeTheme.status.info)
+        else Icon(toolIcon(last), null, Modifier.size(16.dp), tint = muted)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = muted,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        if (steps.size > 1) Text("· ${steps.size} steps", style = MaterialTheme.typography.labelMedium, color = muted)
+        if (failures > 0) Text("$failures failed", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+        if (approved) Icon(Icons.Rounded.VerifiedUser, "Approved", Modifier.size(14.dp), tint = ForgeTheme.status.success)
+        Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp), tint = muted)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StepSheet(
+    steps: List<ChatMessage>,
+    initialId: String,
+    liveId: String?,
+    approvals: Map<String, ChatMessage>,
+    model: ConnectionViewModel,
+    onClose: () -> Unit,
+) {
+    // Anchor by id so the inspected command stays open as newer steps arrive.
+    var selected by rememberSaveable(initialId) { mutableStateOf<String?>(initialId) }
+    val newestFirst = steps.asReversed()
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = newestFirst.indexOfFirst { it.id == initialId }.coerceAtLeast(0))
+    ModalBottomSheet(onDismissRequest = onClose, shape = AuraShapes.sheet) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (steps.size == 1) "Step details" else "Activity · ${steps.size} steps", Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium)
+            IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Close details") }
+        }
+        LazyColumn(state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+            items(newestFirst, key = { it.id }) { message ->
+                val open = selected == message.id
+                val live = message.id == liveId
+                val exit = message.metadata?.normalized?.shell?.output?.exitCode
+                val tint = when {
+                    message.stepFailed -> MaterialTheme.colorScheme.error
+                    live -> ForgeTheme.status.info
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(
+                        onClickLabel = if (open) "Hide details" else "Show details",
+                    ) { selected = if (open) null else message.id },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(toolIcon(message), null, Modifier.size(16.dp), tint = tint)
+                    Text(message.stepLabel(live), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Text(when {
+                        exit != null -> "exit $exit"
+                        message.stepFailed -> "Failed"
+                        live -> "Running"
+                        else -> clockTime(message.createdAt)
+                    }, style = ForgeTheme.mono.meta, color = tint)
+                    Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(18.dp), tint = tint)
+                }
+                if (open) StepDetails(message, model, message.metadata?.toolCallId?.let(approvals::get), onClose)
+                AuraHairline()
             }
-            Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (expanded) "Collapse" else "Expand")
         }
     }
 }
@@ -813,14 +859,16 @@ private fun toolIcon(message: ChatMessage): ImageVector = when (message.type) {
 
 @Composable
 private fun MessageCard(
-    message: ChatMessage,
+    messages: List<ChatMessage>,
     model: ConnectionViewModel,
     header: Boolean,
     approvals: Map<String, ChatMessage> = emptyMap(),
     live: Boolean = false,
-    onOpenWalkthrough: () -> Unit = {},
+    onOpenWalkthrough: () -> Unit,
+    onStep: () -> Unit,
 ) {
-    val tool = message.type.startsWith("tool_") || message.type in setOf("log", "script_execution")
+    val message = messages.first()
+    val tool = messages.size == 1 && isToolMessage(message)
     // An open approval usually settles within a second via provider auto-approval; only show it if it lingers.
     if (message.isOpenPermission()) {
         var lingering by remember(message.id) { mutableStateOf(false) }
@@ -843,8 +891,11 @@ private fun MessageCard(
     }
     when {
         message.author == "user" -> UserBubble(message, model)
-        tool || message.type in setOf("thinking", "status") ->
-            ToolRow(message, model, tool, message.metadata?.toolCallId?.let { approvals[it] }, live)
+        message.isThreadStep -> {
+            val approved = messages.any { it.metadata?.toolCallId?.let(approvals::get)?.isDeniedPermission() == false }
+            StepSummaryRow(messages, live, approved, onStep)
+            message.imageReadPath?.let { ChatImageThumbnail(message, it, model) }
+        }
         else -> AgentMessage(message, model, header)
     }
 }
@@ -922,7 +973,9 @@ private fun AgentMessage(message: ChatMessage, model: ConnectionViewModel, heade
             Text(clockTime(message.createdAt), style = ForgeTheme.mono.meta, color = MaterialTheme.colorScheme.outline)
         }
         val body: @Composable () -> Unit = {
-            MarkdownText(content, Modifier.fillMaxWidth(), if (long && !expanded) 8 else Int.MAX_VALUE, selectable = activePending == null)
+            MarkdownText(content, Modifier.fillMaxWidth(), if (long && !expanded) 8 else Int.MAX_VALUE,
+                selectable = activePending == null,
+                foldCode = message.author == "agent" && message.type in setOf("message", "content") && !message.requestsInput)
             if (long) ShowMore(expanded) { expanded = !expanded }
             MessageAttachments(message, model)
             if (request) RequestDetails(message, activePending)
@@ -985,81 +1038,46 @@ private fun RequestDetails(message: ChatMessage, activePending: PendingInput? = 
 }
 
 @Composable
-private fun ToolRow(message: ChatMessage, model: ConnectionViewModel, tool: Boolean, approval: ChatMessage? = null, live: Boolean = false) {
-    // Your own tap wins; otherwise the row is open exactly while it is the step the agent is on.
-    var choice by rememberSaveable(message.id) { mutableStateOf<Boolean?>(null) }
-    val expanded = choice ?: live
-    val status = ForgeTheme.status
+private fun StepDetails(message: ChatMessage, model: ConnectionViewModel, approval: ChatMessage?, onClose: () -> Unit) {
     val shell = message.metadata?.normalized?.shell
-    val title = message.metadata?.title?.takeIf { it.isNotBlank() } ?: shell?.command?.takeIf { it.isNotBlank() }
-        ?: message.content.lineSequence().firstOrNull { it.isNotBlank() } ?: message.type.label()
-    val exit = shell?.output?.exitCode
-    val stateColor = when {
-        exit != null && exit != 0 -> MaterialTheme.colorScheme.error
-        message.metadata?.status in setOf("in_progress", "running", "pending") -> status.info
-        message.metadata?.status in setOf("failed", "error") -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Surface(
-        Modifier.fillMaxWidth(),
-        shape = AuraShapes.chip,
-        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.86f),
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column {
-            Row(Modifier.fillMaxWidth().clickable { choice = !expanded }.padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(toolIcon(message), null, Modifier.size(16.dp), tint = stateColor)
-                Text(title, style = MaterialTheme.typography.bodySmall, fontFamily = if (tool) ForgeCodeFont else null,
-                    fontStyle = if (message.type == "thinking") FontStyle.Italic else FontStyle.Normal,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (live || message.metadata?.status in setOf("in_progress", "running"))
-                    CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = status.info)
-                else if (exit != null) Tag("exit $exit", mono = true,
-                    container = if (exit == 0) status.successContainer else MaterialTheme.colorScheme.errorContainer,
-                    content = if (exit == 0) status.success else MaterialTheme.colorScheme.error)
-                val filePath = message.toolFilePath?.takeIf { isOpenableFilePath(it) }
-                if (filePath != null) IconButton(onClick = { model.openFileFromChat(filePath) }, modifier = Modifier.size(28.dp)) {
-                    Icon(if (isImagePath(filePath)) Icons.Rounded.Image else Icons.AutoMirrored.Rounded.OpenInNew,
-                        if (isImagePath(filePath)) "Preview image" else "Open file", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                }
-                // The approval this call needed, folded in: a quiet shield instead of a second card.
-                if (approval != null) Icon(Icons.Rounded.VerifiedUser,
-                    if (approval.isAutoApproved()) "Auto-approved" else "Approved", Modifier.size(14.dp),
-                    tint = if (approval.isAutoApproved()) MaterialTheme.colorScheme.outline else status.success)
-                Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    val command = shell?.command.orEmpty()
+    val title = message.metadata?.title.orEmpty()
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (approval != null && !approval.isDeniedPermission()) MetaItem(Icons.Rounded.VerifiedUser,
+            if (approval.isAutoApproved()) "Auto-approved by your provider settings" else "Approved")
+        message.toolFilePath?.takeIf { isOpenableFilePath(it) }?.let { path ->
+            TextButton(onClick = { onClose(); model.openFileFromChat(path) }) {
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open file", Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(path, style = ForgeTheme.mono.meta)
             }
-            message.imageReadPath?.let { ChatImageThumbnail(message, it, model) }
-            AnimatedVisibility(expanded) {
-                Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (approval != null) MetaItem(Icons.Rounded.VerifiedUser,
-                        if (approval.isAutoApproved()) "Auto-approved by your provider settings" else "Approved")
-                    if (message.content.isNotBlank()) SelectionContainer {
-                        // Live output can be long; keep the newest lines in view rather than the whole log.
-                        if (tool) Text(if (live) message.content.lines().takeLast(12).joinToString("\n") else message.content,
-                            style = MaterialTheme.typography.bodySmall, fontFamily = ForgeCodeFont)
-                        else MarkdownText(message.content, Modifier.fillMaxWidth())
-                    }
-                    MessageAttachments(message, model)
-                    if (tool && shell?.output?.hasOutput == true) {
-                        val loading = model.loadingOutputs.contains(message.id)
-                        FilledTonalButton(onClick = { model.loadToolOutput(message) }, enabled = !loading,
-                            shape = AuraShapes.action,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                            Icon(if (model.toolOutputs.containsKey(message.id)) Icons.Rounded.Refresh else Icons.Rounded.Download, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (loading) "Loading output…" else if (model.toolOutputs.containsKey(message.id)) "Refresh output" else "Load output",
-                                style = MaterialTheme.typography.labelMedium)
-                        }
-                        model.outputErrors[message.id]?.let { ErrorNotice(it) }
-                        model.toolOutputs[message.id]?.output?.let { output ->
-                            Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = MaterialTheme.shapes.extraSmall) {
-                                CodeLines(output.stdout + if (output.stderr.isNotEmpty()) "\n" + output.stderr else "",
-                                    Modifier.fillMaxWidth().heightIn(min = 80.dp, max = 360.dp))
-                            }
-                        }
-                    }
+        }
+        if (title.isNotBlank() && title != command && title != message.content) {
+            SelectionContainer { Text(title, style = MaterialTheme.typography.bodySmall) }
+        }
+        if (command.isNotBlank() && command != message.content) {
+            SelectionContainer { Text(command, style = ForgeTheme.mono.code) }
+        }
+        if (message.content.isNotBlank()) {
+            if (isToolMessage(message)) SelectionContainer { Text(message.content, style = ForgeTheme.mono.code) }
+            else MarkdownText(message.content, Modifier.fillMaxWidth())
+        }
+        MessageAttachments(message, model)
+        if (shell?.output?.hasOutput == true) {
+            val loading = model.loadingOutputs.contains(message.id)
+            FilledTonalButton(onClick = { model.loadToolOutput(message) }, enabled = !loading,
+                shape = AuraShapes.action,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                Icon(if (model.toolOutputs.containsKey(message.id)) Icons.Rounded.Refresh else Icons.Rounded.Download, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (loading) "Loading output…" else if (model.toolOutputs.containsKey(message.id)) "Refresh output" else "Load output",
+                    style = MaterialTheme.typography.labelMedium)
+            }
+            model.outputErrors[message.id]?.let { ErrorNotice(it) }
+            model.toolOutputs[message.id]?.output?.let { output ->
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = MaterialTheme.shapes.extraSmall) {
+                    CodeLines(output.stdout + if (output.stderr.isNotEmpty()) "\n" + output.stderr else "",
+                        Modifier.fillMaxWidth().heightIn(min = 80.dp, max = 360.dp))
                 }
             }
         }

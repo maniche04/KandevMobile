@@ -2,6 +2,7 @@
 
 package ca.mslab.forge.ui.theme
 
+import androidx.annotation.FontRes
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -32,8 +33,6 @@ private val SoraFamily = FontFamily(
     Font(R.font.sora_extrabold, FontWeight.W800),
 )
 private val SpaceGroteskFamily = variableFont(R.font.space_grotesk, 400, 500, 560, 650, 700)
-private val SourceSansFamily = variableFont(R.font.source_sans_3, 400, 500, 560, 650, 700)
-private val DmSansFamily = variableFont(R.font.dm_sans, 400, 500, 560, 650, 700)
 private val HankenFamily = FontFamily(
     Font(R.font.hanken_grotesk, FontWeight.W400),
     Font(R.font.hanken_grotesk, FontWeight.W500),
@@ -68,23 +67,42 @@ value class ForgeTextSize(val percent: Int) {
 }
 
 /** Typeface selection; Sora is Forge Aura's unified geometric architectural default. */
-enum class ForgeBodyFace(val label: String, val detail: String, internal val optical: Float) {
-    Sora("Sora", "Unified geometric architectural voice everywhere", 0.96f),
-    SourceSans("Source Sans 3", "Calm, narrow, very readable at length", 1.04f),
-    DmSans("DM Sans", "Rounder and friendlier, a touch wider", 1.0f),
-    SpaceGrotesk("Space Grotesk", "Editorial tech display character throughout", 1.0f),
-    Hanken("Hanken Grotesk", "Classic Forge neutral grotesk", 1.0f),
-    SourceSerif("Source Serif 4", "Book-style serif for labels and long replies", 1.03f),
-    System("System sans", "The familiar Android sans serif", 1.0f);
+enum class ForgeBodyFace(
+    val label: String,
+    val detail: String,
+    internal val optical: Float,
+    @FontRes private val regularFont: Int?,
+) {
+    Sora("Sora", "Unified geometric architectural voice everywhere", 0.96f, R.font.sora_regular),
+    SourceSans("Source Sans 3", "Calm, narrow, very readable at length", 1.04f, R.font.source_sans_3),
+    DmSans("DM Sans", "Rounder and friendlier, a touch wider", 1.0f, R.font.dm_sans),
+    SpaceGrotesk("Space Grotesk", "Editorial tech display character throughout", 1.0f, R.font.space_grotesk),
+    Hanken("Hanken Grotesk", "Classic Forge neutral grotesk", 1.0f, R.font.hanken_grotesk),
+    SourceSerif("Source Serif 4", "Book-style serif for labels and long replies", 1.03f, R.font.source_serif_4),
+    System("System sans", "The familiar Android sans serif", 1.0f, null),
+    IbmPlexSans("IBM Plex Sans", "Crisp details for busy task lists", 1.0f, R.font.ibm_plex_sans),
+    Inter("Inter", "Tall lowercase letters and compact labels", 1.0f, R.font.inter),
+    Manrope("Manrope", "Open curves and geometric shapes", 1.0f, R.font.manrope),
+    PlusJakartaSans("Plus Jakarta Sans", "Rounded letters with a generous width", 1.0f, R.font.plus_jakarta_sans),
+    Urbanist("Urbanist", "Light, geometric forms", 1.0f, R.font.urbanist),
+    NunitoSans("Nunito Sans", "Soft curves for longer conversations", 1.0f, R.font.nunito_sans),
+    WorkSans("Work Sans", "Wide, open shapes for quick scanning", 1.0f, R.font.work_sans),
+    Figtree("Figtree", "Friendly curves and short ascenders", 1.0f, R.font.figtree),
+    Outfit("Outfit", "Distinctive circles and sharp joins", 1.0f, R.font.outfit),
+    PublicSans("Public Sans", "Neutral forms for dense panels", 1.0f, R.font.public_sans),
+    Lexend("Lexend", "Roomy spacing for long replies", 1.0f, R.font.lexend),
+    Atkinson("Atkinson Hyperlegible Next", "Distinct shapes for similar letters and digits", 1.0f, R.font.atkinson_hyperlegible_next);
 
-    internal val family: FontFamily get() = when (this) {
-        Sora -> SoraFamily
-        SourceSans -> SourceSansFamily
-        DmSans -> DmSansFamily
-        SpaceGrotesk -> SpaceGroteskFamily
-        Hanken -> HankenFamily
-        SourceSerif -> SourceSerifFamily
-        System -> FontFamily.SansSerif
+    // Use the same resource for Compose and Markdown's Android TextView.
+    internal val family: FontFamily by lazy {
+        when (regularFont) {
+            null -> FontFamily.SansSerif
+            R.font.sora_regular -> SoraFamily
+            R.font.space_grotesk -> SpaceGroteskFamily
+            R.font.hanken_grotesk -> HankenFamily
+            R.font.source_serif_4 -> SourceSerifFamily
+            else -> variableFont(regularFont, 400, 500, 560, 650, 700)
+        }
     }
 
     companion object {

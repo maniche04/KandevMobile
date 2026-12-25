@@ -90,10 +90,22 @@ Tunnel and Access application, with one service token per phone and a separate g
 importing a connection file (browser login challenges are not supported). No Cloudflare credentials are embedded in the
 APK. Cloudflare terminates TLS and can see app traffic. Setup, enrollment and revocation: [remote/README.md](remote/README.md).
 
+## Notification preferences
+
+Choose a mode in **Settings → Notifications**. Forge remembers your choice on this phone.
+
+- **Live progress** (default) shows running agents, requests for input, and completed or failed turns.
+- **Alerts only** removes live progress and keeps requests for input and turn results.
+- **Finished only** shows completed and failed turns. Check Forge for pending questions and approvals.
+
+The two quieter modes stop the local background monitor and clear live progress immediately. Pair **Alerts
+when away** to keep receiving alerts after Forge disconnects. Changing the mode leaves your pairing intact
+and never answers requests on your behalf.
+
 ## Optional: away alerts (FCM)
 
 Forge detaches the conversation, terminal and workspace panels when you leave the app. Terminal sessions stay
-on the server. With notification permission and no usable FCM pairing, Forge can keep a local monitor running
+on the server. With **Live progress**, notification permission and no usable FCM pairing, Forge can keep a local monitor running
 for working agents for up to two hours in the background. It stops after two minutes offline or after a short grace
 period when only approvals or questions remain. Reopen Forge to resume monitoring. Alerts can be missed while
 the monitor is stopped.
@@ -136,7 +148,7 @@ dependency map is in [docs/OPTIONAL_INTEGRATIONS.md](docs/OPTIONAL_INTEGRATIONS.
 ## Using Forge
 
 - **Home:** workspace picker, search, workflow/repository lists or Kanban board, and a **Needs you** group for open requests. Provider usage chips appear when the [usage plugin](#recommended-provider-usage-plugin) is installed.
-- **Task:** agent/session picker, live chat, tool output, attachments, approvals and complete question bundles. Start, stop, resume and queue messages explicitly.
+- **Task:** agent/session picker, live chat, tool output, attachments, approvals and complete question bundles. Tap a progress row to inspect commands and output, or expand a long code example in a reply. Start, stop, resume and queue messages explicitly.
 - **Workspace tabs:** editable Markdown plans, changes with commit/push/PR actions, files with conflict-aware saves, and a terminal. Terminal input and uncertain submissions are never automatically replayed.
 - **Offline:** cached tasks, history and drafts remain available. Reconnecting revalidates state. Approval submission checks the current request to avoid answering expired requests.
 - **Settings:** routes, notification permissions, remote enrollment, away-alert pairing and disconnect. Disconnect clears local connection/cache data; revoke remote credentials separately on the server.

@@ -24,6 +24,9 @@ internal class Appearance private constructor(context: Context) {
     private val _backdrop = MutableStateFlow(ForgeBackdropStyle.of(prefs.getString(KEY_BACKDROP, null)))
     val backdrop: StateFlow<ForgeBackdropStyle> = _backdrop
 
+    private val _backdropStrength = MutableStateFlow(BackdropStrength.of(prefs.getString(KEY_STRENGTH, null)))
+    val backdropStrength: StateFlow<BackdropStrength> = _backdropStrength
+
     private val _spectrumRim = MutableStateFlow(prefs.getBoolean(KEY_SPECTRUM_RIM, true))
     val spectrumRim: StateFlow<Boolean> = _spectrumRim
 
@@ -58,6 +61,11 @@ internal class Appearance private constructor(context: Context) {
     fun chooseBackdrop(backdrop: ForgeBackdropStyle) {
         _backdrop.value = backdrop
         prefs.edit().putString(KEY_BACKDROP, backdrop.name).apply()
+    }
+
+    fun chooseBackdropStrength(strength: BackdropStrength) {
+        _backdropStrength.value = strength
+        prefs.edit().putString(KEY_STRENGTH, strength.name).apply()
     }
 
     fun setSpectrumRim(enabled: Boolean) {
@@ -99,6 +107,7 @@ internal class Appearance private constructor(context: Context) {
         private const val KEY_MODE = "theme"
         private const val KEY_PALETTE = "palette"
         private const val KEY_BACKDROP = "backdrop"
+        private const val KEY_STRENGTH = "backdrop_strength"
         private const val KEY_SPECTRUM_RIM = "spectrum_rim"
         private const val KEY_BODY_FACE = "body_face"
         private const val KEY_SERIF_REPLIES = "serif_replies"

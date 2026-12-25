@@ -19,6 +19,10 @@ class AgentMonitorService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!AgentNotifications.mode.value.showProgress) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val notification = AgentNotifications.summary(this, lastActive, lastRuntimes)
         if (Build.VERSION.SDK_INT >= 34) startForeground(AgentNotifications.SUMMARY_NOTIFICATION_ID, notification,
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -41,8 +45,9 @@ class AgentMonitorService : Service() {
         @Volatile private var dismissedKey: String? = null
 
         /** Starts the monitor if allowed; Android only permits this while the app is visible. */
+        @Synchronized
         fun ensure(context: Context) {
-            if (running || !AgentNotifications.canPost(context)) return
+            if (running || !AgentNotifications.mode.value.showProgress || !AgentNotifications.canPost(context)) return
             try {
                 context.startForegroundService(Intent(context, AgentMonitorService::class.java))
                 running = true
@@ -50,9 +55,10 @@ class AgentMonitorService : Service() {
         }
 
         /** Refreshes the summary when the set of jobs or their states change (not on every step). */
+        @Synchronized
         fun update(context: Context, active: List<TaskRow>, runtimes: Map<String, RuntimeRow>) {
             lastActive = active; lastRuntimes = runtimes
-            if (!running || active.isEmpty()) return
+            if (!running || !AgentNotifications.mode.value.showProgress || active.isEmpty()) return
             val key = AgentNotifications.summaryKey(active)
             // Swiped away (Android 14+ allows it): stay quiet until a job starts, ends or needs you.
             if (key == lastKey || key == dismissedKey) return
@@ -63,6 +69,7 @@ class AgentMonitorService : Service() {
 
         fun onSummaryDismissed() { dismissedKey = lastKey }
 
+        @Synchronized
         fun stop(context: Context) {
             if (!running) return
             context.stopService(Intent(context, AgentMonitorService::class.java))

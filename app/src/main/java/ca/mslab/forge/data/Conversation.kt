@@ -266,7 +266,7 @@ internal val ChatMessage.imageReadPath: String?
     get() = metadata?.normalized?.readFile?.path?.takeIf { it.isNotBlank() && isImagePath(it) }
 
 /**
- * Consecutive tool calls of one turn fold into a group. Image reads stand alone, and no group spans one of
+ * Consecutive steps of one turn fold into a group. Image reads stand alone, and no group spans one of
  * the [breaks] (server times your unconfirmed prompts were sent after), so their bubbles can sit in between.
  */
 internal fun conversationGroups(messages: List<ChatMessage>, breaks: Collection<String> = emptyList()): List<ConversationGroup> {
@@ -276,7 +276,7 @@ internal fun conversationGroups(messages: List<ChatMessage>, breaks: Collection<
         if (message.type == "thinking" && message.content.isBlank()) continue
         val previous = groups.lastOrNull()?.lastOrNull()
         val cut = previous != null && cuts.any { java.time.Instant.parse(previous.createdAt) <= it && it < java.time.Instant.parse(message.createdAt) }
-        if (isToolMessage(message) && previous != null && isToolMessage(previous) && previous.turnId == message.turnId && !message.requestsInput &&
+        if (message.isThreadStep && previous != null && previous.isThreadStep && previous.turnId == message.turnId &&
             message.imageReadPath == null && previous.imageReadPath == null &&
             !isStandaloneRichTool(message) && !isStandaloneRichTool(previous) && !cut)
             groups.last().add(message)
