@@ -407,6 +407,37 @@ class KandevApi(
         try { return block(call) } finally { handle?.dispose() }
     }
 
+    /** Optional APIs use relative path segments and never replay writes. */
+    internal suspend fun resource(path: String, method: String = "GET", body: JsonObject = JsonObject(emptyMap()),
+        query: Map<String, String> = emptyMap()): JsonElement {
+        val parts = path.split('/')
+        require(parts.all { it.isNotBlank() && it != "." && it != ".." })
+        val url = baseUrl.newBuilder().encodedPath("/api/v1/").apply {
+            parts.forEach { addPathSegment(it) }
+            query.forEach { (k, v) -> addQueryParameter(k, v) }
+        }.build()
+        val request = authenticated(url.encodedPath).url(url).header("Accept", "application/json")
+            .tag(Advisory::class.java, Advisory)
+            .method(method, if (method == "GET") null else body.toString().toRequestBody("application/json".toMediaType())).build()
+        val response = exchange(request, attachmentClient(false))
+        if (response.code !in 200..299) throw KandevApiException(
+            if (response.code == 404) "Unavailable on this server or no longer present." else httpError(response.code))
+        return withContext(Dispatchers.Default) {
+            if (response.body.isBlank()) JsonObject(emptyMap()) else json.parseToJsonElement(response.body)
+        }
+    }
+
+    internal suspend fun questionImage(pending: String, question: String, image: String): ByteArray = withContext(Dispatchers.IO) {
+        require(listOf(pending, image).all { it.isNotBlank() && it != "." && it != ".." })
+        val path = "/api/v1/clarification/${segment(pending)}/images/${segment(image)}"
+        val url = baseUrl.newBuilder().encodedPath(path).addQueryParameter("question_id", question).build()
+        attachmentClient(true).newCall(authenticated(path).url(url).header("Cache-Control", "no-store").build()).execute().use { response ->
+            val source = requireNotNull(response.body).source()
+            require(response.isSuccessful && response.body?.contentType()?.subtype in setOf("jpeg","png") && !source.request(10L * 1024 * 1024 + 1))
+            source.readByteArray()
+        }
+    }
+
     private fun authenticated(path: String) = Request.Builder().url(baseUrl.newBuilder().encodedPath(path).build())
         .apply { if (token.isNotBlank()) header("Authorization", "Bearer ${token.trim()}") }
     private fun attachmentClient(retry: Boolean) = client.newBuilder().retryOnConnectionFailure(retry)

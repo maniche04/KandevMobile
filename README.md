@@ -49,6 +49,19 @@ and carries a build attestation: `gh attestation verify forge-<version>.apk --re
 
 Tap the subagent count above the composer to see the current turn’s assignments. Expand a card in chat to inspect recent tools and the agent’s result. Tap a tool for details or **View all** for longer lists. A background launch can finish before the agent does. If the turn ends without a final agent status, Forge shows **Status unknown**.
 
+When the server reports background work, the monitor also lists shells, monitors and workers that outlive the turn. Expand a job for output, usage and the actions its provider currently allows. Check the latest job state before repeating input after a connection loss.
+
+## Inbox and task tools
+
+- Open **Inbox** on Home for unread sessions, pending questions, failures, recovery and archived tasks. Open **Archived** to restore a task.
+- In a task, open the overflow menu and choose **Task & developer tools**. Tap the selector at the top to switch tools.
+- **Task** includes editing, dependencies, completion criteria and evidence, placement and attached repositories. Changing or removing a criterion requires a reason and confirmation.
+- **Conversation** includes plan comments and revisions, session forks, primary session selection, usage and activity history. Select plan text to add a comment.
+- **Development** includes turn-by-turn changes, Git staging and review, files, processes, ports and canvases. In the usual commit dialog, check **Stage all changes first** before committing if you want to include unstaged edits.
+- The message queue shows its delivery policy when available. Visual questions support comparisons, region notes and file uploads. Choosing an answer file uploads it immediately. Sending the answer is a separate step.
+
+Some tools depend on your Kandev version, repository setup and agent provider. Interactive canvases and published HTML previews open in your browser and may require a separate sign-in. Forge does not put its API token in the link.
+
 ## Moving to another phone
 
 LAN-only setup still works with the server address and optional API token. No QR code, camera permission,

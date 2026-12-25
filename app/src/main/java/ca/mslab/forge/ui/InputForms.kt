@@ -147,7 +147,7 @@ internal fun InputResponseSheet(model: ConnectionViewModel) {
                         input.messages.firstOrNull()?.metadata?.context?.takeIf { it.isNotBlank() }?.let { item { MarkdownText(it) } }
                         if (controller.resolution == null) {
                         itemsIndexed(input.questions, key = { _, it -> it.id }) { index, question ->
-                            QuestionForm(question, index, input.questions.size, controller.answers[question.id],
+                            QuestionForm(model, input.pendingId, question, index, input.questions.size, controller.answers[question.id],
                                 !controller.busy && controller.notice == null && !skipping,
                                 onOption = { controller.answer(question, selected = it) }, onText = { controller.answer(question, text = it) })
                         }
@@ -211,7 +211,7 @@ private fun DetailText(label: String, value: String) {
 
 /** One question: numbered header, the prompt, options as tappable cards, then an optional free-text answer. */
 @Composable
-private fun QuestionForm(question: InputQuestion, index: Int, total: Int, answer: QuestionAnswer?, enabled: Boolean,
+private fun QuestionForm(model: ConnectionViewModel, pending: String, question: InputQuestion, index: Int, total: Int, answer: QuestionAnswer?, enabled: Boolean,
     onOption: (String) -> Unit, onText: (String) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val done = validAnswer(question, answer)
@@ -227,6 +227,7 @@ private fun QuestionForm(question: InputQuestion, index: Int, total: Int, answer
             if (question.title.isNotBlank()) Text(question.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         }
         MarkdownText(question.prompt, Modifier.fillMaxWidth())
+        QuestionGallery(model, pending, question, enabled)
         question.options.forEach { option ->
             val selected = answer?.selected?.contains(option.id) == true
             Surface(onClick = { onOption(option.id) }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
@@ -245,7 +246,11 @@ private fun QuestionForm(question: InputQuestion, index: Int, total: Int, answer
                     }
                 }
             }
+            QuestionImages(model, pending, question.id, option.images.filterNot { image ->
+                question.imageGroups.any { image.text("id") in it.strings("image_ids") }
+            }, enabled)
         }
+        AnswerFiles(model, pending, question, answer, enabled)
         if (question.allowCustom != false) {
             val length = answer?.text?.codePointCount(0, answer.text.length) ?: 0
             OutlinedTextField(answer?.text.orEmpty(), onText, modifier = Modifier.fillMaxWidth(), enabled = enabled,

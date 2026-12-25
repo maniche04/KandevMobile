@@ -416,8 +416,8 @@ internal class WorkspaceController(
     /** The repo subpath Kandev needs on multi-repo tasks; single-repo workspaces leave it empty. */
     private fun repoParam(repository: String): String? = repository.takeIf { changes.statuses.size > 1 && it.isNotBlank() }
 
-    fun commit(message: String, repository: String) = git("commit", "worktree.commit", buildJsonObject {
-        put("message", message.trim()); put("stage_all", true); put("amend", false); repoParam(repository)?.let { put("repo", it) }
+    fun commit(message: String, repository: String, stageAll: Boolean = true) = git("commit", "worktree.commit", buildJsonObject {
+        put("message", message.trim()); put("stage_all", stageAll); put("amend", false); repoParam(repository)?.let { put("repo", it) }
     }) { "Committed." }
 
     fun push(repository: String) = git("push", "worktree.push", buildJsonObject {
@@ -438,6 +438,7 @@ internal class WorkspaceController(
         scope.launch {
             try {
                 val result = request(action, JsonObject(buildJsonObject { put("session_id", selected.id) } + extra))
+                check(result.text("success") != "false" && result.text("error") == null)
                 if (session?.id == selected.id) gitNotice = done(result)
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()

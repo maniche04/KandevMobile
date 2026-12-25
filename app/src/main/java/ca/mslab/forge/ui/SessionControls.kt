@@ -32,13 +32,17 @@ internal fun QueuePanel(model: ConnectionViewModel) {
     var expanded by remember { mutableStateOf(true) }
     var menu by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
-    val busyTurn = model.session?.state in setOf("RUNNING", "STARTING")
+    var resume by remember { mutableStateOf(false) }
+    if (resume) AlertDialog(onDismissRequest = { resume = false },
+        title = { Text("Enable automatic delivery?") }, text = { Text("Kandev may immediately send waiting prompts.") },
+        confirmButton = { TextButton({ resume = false; queue.policy(true, true) }) { Text("Enable") } },
+        dismissButton = { TextButton({ resume = false }) { Text("Cancel") } })
     Surface(color = status.infoContainer.copy(alpha = 0.45f), shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
         Column {
             Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(start = 12.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Schedule, null, Modifier.size(16.dp), tint = status.info)
-                Text("${queue.count} queued" + if (busyTurn) " · runs when this turn ends" else "",
+                Text("${queue.count} queued" + when (queue.status.autoRun) { false -> " · paused"; true -> " · automatic"; null -> " · policy unknown" },
                     style = MaterialTheme.typography.labelLarge, color = status.info, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (entries.size > 1) TextButton(onClick = { queue.sendNow(null) }, enabled = model.live && "all" !in queue.working,
@@ -49,6 +53,20 @@ internal fun QueuePanel(model: ConnectionViewModel) {
                 Box {
                     IconButton(onClick = { menu = true }, modifier = Modifier.size(36.dp)) { Icon(Icons.Rounded.MoreVert, "Queue options", Modifier.size(18.dp)) }
                     DropdownMenu(menu, { menu = false }) {
+                        queue.status.autoRun?.let { enabled ->
+                            DropdownMenuItem(text = { Text(if (enabled) "Pause automatic delivery" else "Enable automatic delivery…") },
+                                enabled = model.live && "policy" !in queue.working, onClick = {
+                                    menu = false
+                                    if (enabled) queue.policy(true, false) else resume = true
+                                })
+                        }
+                        queue.status.autoMerge?.let { enabled ->
+                            DropdownMenuItem(text = { Text(if (enabled) "Disable automatic merge" else "Enable automatic merge") },
+                                enabled = model.live && "policy" !in queue.working, onClick = { menu = false; queue.policy(false, !enabled) })
+                        }
+                        DropdownMenuItem(text = { Text("Append draft to queue tail") },
+                            enabled = model.live && model.draft.isNotBlank() && model.attachments.files.isEmpty() && !model.sending && !queue.full,
+                            onClick = { menu = false; model.queueMessage(true) })
                         DropdownMenuItem(text = { Text("Clear queue") }, leadingIcon = { Icon(Icons.Rounded.ClearAll, null) },
                             enabled = model.live && "all" !in queue.working, onClick = { menu = false; queue.clear() })
                     }
@@ -92,6 +110,8 @@ private fun QueueRow(model: ConnectionViewModel, entry: QueuedMessage, index: In
                 DropdownMenu(menu, { menu = false }) {
                     if (entry.attachments.isNullOrEmpty()) DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                         enabled = model.live, onClick = { menu = false; onEdit() })
+                    if (index > 0) DropdownMenuItem(text = { Text("Merge into previous") },
+                        enabled = model.live, onClick = { menu = false; queue.merge(entry.id) })
                     if (index > 0) DropdownMenuItem(text = { Text("Move up") }, leadingIcon = { Icon(Icons.Rounded.ArrowUpward, null) },
                         enabled = model.live, onClick = { menu = false; queue.move(entry.id, -1) })
                     if (index < total - 1) DropdownMenuItem(text = { Text("Move down") }, leadingIcon = { Icon(Icons.Rounded.ArrowDownward, null) },

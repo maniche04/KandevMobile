@@ -172,9 +172,18 @@ private fun GitActions(model: WorkspaceController, status: GitStatus, dirty: Boo
     }
     if (commit) {
         var message by remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { commit = false }, title = { Text("Commit all changes") },
-            text = { OutlinedTextField(message, { message = it }, Modifier.fillMaxWidth(), label = { Text("Commit message") }, maxLines = 6) },
-            confirmButton = { TextButton(onClick = { model.commit(message, status.repository); commit = false }, enabled = message.isNotBlank()) { Text("Commit") } },
+        var stageAll by remember(status.repository) {
+            mutableStateOf(status.files.values.none { it.staged || it.stagedChange != null })
+        }
+        AlertDialog(onDismissRequest = { commit = false }, title = { Text(if (stageAll) "Commit all changes" else "Commit staged changes") },
+            text = { Column {
+                OutlinedTextField(message, { message = it }, Modifier.fillMaxWidth(), label = { Text("Commit message") }, maxLines = 6)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(stageAll, { stageAll = it })
+                    Text("Stage all changes first")
+                }
+            } },
+            confirmButton = { TextButton(onClick = { model.commit(message, status.repository, stageAll); commit = false }, enabled = message.isNotBlank()) { Text("Commit") } },
             dismissButton = { TextButton(onClick = { commit = false }) { Text("Cancel") } })
     }
     if (pr) {

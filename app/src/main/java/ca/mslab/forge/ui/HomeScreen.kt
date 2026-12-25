@@ -177,6 +177,7 @@ private fun HomeHeader(model: ConnectionViewModel, onWorkspace: () -> Unit, onSe
                 }
                 ConnectionLine(model)
             }
+            InboxButton(model)
             IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, "Search tasks", tint = scheme.onSurfaceVariant) }
             IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "Settings", tint = scheme.onSurfaceVariant) }
         }
@@ -310,6 +311,7 @@ internal fun TaskRowItem(task: TaskSummary, depth: Int, repository: String?, bra
                     Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, inlineContent = agentInline(task.agentProfileId))
                     if (status.working || status == AgentStatus.Approval || status == AgentStatus.Question) SubagentBadge(task)
+                    StatusDetails(task)
                     if (detail != null) Text(detail, style = MaterialTheme.typography.labelMedium, color = look.color,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = if (status.working) ForgeCodeFont else null)
                     if (status == AgentStatus.Finished && onMoveToDone != null) Row(verticalAlignment = Alignment.CenterVertically) {

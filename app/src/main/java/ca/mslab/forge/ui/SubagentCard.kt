@@ -115,25 +115,32 @@ internal fun SubagentCard(agent: Subagent, onTool: (String) -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SubagentMonitor(tracker: SubagentTracker, onTool: (String) -> Unit) {
+internal fun SubagentMonitor(model: ConnectionViewModel, tracker: SubagentTracker, onTool: (String) -> Unit) {
     var show by rememberSaveable { mutableStateOf(false) }
     val count = tracker.activeCount
-    if (count == 0 && tracker.current.isEmpty() && !show) return
+    val jobs = model.background.jobs.values
+    val others = jobs.count { it.runningWork && it.text("kind") != "subagent" }
+    if (count == 0 && tracker.current.isEmpty() && jobs.isEmpty() && !show) return
     val label = when (count) {
-        0 -> "Subagents · ${tracker.current.size} this turn"
+        0 -> if (jobs.isEmpty()) "Subagents · ${tracker.current.size} this turn" else "Background work"
         1 -> "1 active subagent"
         else -> "$count active subagents"
     }
     Row(Modifier.fillMaxWidth().clickable { show = true }.padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Icons.Rounded.AccountTree, null, Modifier.size(16.dp), tint = ForgeTheme.status.info)
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+        Text(label + if (others > 0) " · $others other active" else "", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
         Icon(Icons.Rounded.ExpandLess, "Show subagents", Modifier.size(18.dp))
     }
     if (show) ModalBottomSheet(onDismissRequest = { show = false }, shape = AuraShapes.sheet) {
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { Text("Subagents this turn", style = MaterialTheme.typography.titleMedium) }
-            if (count > tracker.current.count { it.active }) item {
+            item { Text("Background work", style = MaterialTheme.typography.titleLarge) }
+            for ((kind, rows) in jobs.groupBy { it.text("kind") ?: "Other" }) {
+                item { Text(kind.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleMedium) }
+                items(rows.sortedByDescending { it.runningWork }, key = { "work:" + it.text("work_id") }) { WorkRow(model, it) }
+            }
+            if (tracker.current.isNotEmpty()) item { Text("Conversation", style = MaterialTheme.typography.titleMedium) }
+            if (count > tracker.current.count { it.active } && jobs.none { it.text("kind") == "subagent" }) item {
                 Text("Some active agents have no details in the loaded history.", style = MaterialTheme.typography.bodySmall)
             }
             items(tracker.current.sortedByDescending { it.active }, key = { it.message.id }) { agent ->

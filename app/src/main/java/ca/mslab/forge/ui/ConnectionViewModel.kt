@@ -33,6 +33,7 @@ import kotlinx.serialization.json.*
 
 internal fun WireMessage.forConversation(scopeId: String, sessionId: String, taskId: String): Boolean = when (action) {
     "session.conversation.changed" -> payload["scope_id"]?.jsonPrimitive?.content == scopeId
+    "session.background_work.updated", "session.background_work.output", "session.available_commands", "session.prompt_suggestion",
     "session.state_changed", "session.activity_changed", "session.pending_action_changed", "message.queue.status_changed",
     "session.models_updated", "session.mode_changed", "session.git.event", "session.workspace.file.changes" ->
         payload["session_id"]?.jsonPrimitive?.content == sessionId
@@ -135,6 +136,28 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         task?.id?.let { id -> val items = sessions; store?.let { s -> viewModelScope.launch { runCatching { s.saveSessions(id, items) } } } }
     }
 
+    internal fun uploadAnswerFile(pending: String, id: String, uri: Uri) {
+        if ((inputs.opened as? PendingInput.Questions)?.pendingId != pending) return
+        val storage = attachmentStore ?: return
+        val connection = server
+        val workspaceId = workspace?.id ?: return
+        inputs.upload(id) {
+            val resolver = getApplication<Application>().contentResolver
+            val staged = withContext(Dispatchers.IO) {
+                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(0) else null
+                } ?: "attachment"
+                storage.stage(name, resolver.getType(uri) ?: "application/octet-stream") { requireNotNull(resolver.openInputStream(uri)) }
+            }
+            try {
+                val file = connection.uploadAttachment(workspaceId, staged.copy(deliveryMode = "path"), storage.file(staged.id))
+                buildJsonObject {
+                    put("attachment_id", file.id); put("name", file.name); put("type", file.kind)
+                    put("size_bytes", file.size); put("mime_type", file.mimeType); put("delivery_mode", "path")
+                }
+            } finally { withContext(NonCancellable) { storage.remove(staged.id) } }
+        }
+    }
     fun addDocuments(uris: List<Uri>) {
         if (sending) return
         val current = conversationGeneration
@@ -159,6 +182,19 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private val writes = mutableSetOf<Job>()
     private val networkWake = Channel<Unit>(Channel.CONFLATED)
     private var api: KandevApi? = null
+    internal val server get() = requireNotNull(api)
+    internal suspend fun operation(action: String, body: JsonObject): JsonObject {
+        check(live)
+        val result = link.request(action, body, 60_000)
+        if (result.text("success") == "false") throw IOException(result.text("error") ?: "Server declined the operation")
+        return result
+    }
+    internal fun reloadTask() { task?.id?.let { store?.refetchTask(it, 0) } }
+    internal val background = BackgroundWork()
+    internal var suggestions by mutableStateOf<List<String>>(emptyList())
+        private set
+    internal var commands by mutableStateOf<List<String>>(emptyList())
+        private set
     internal val tools = WorkspaceController(viewModelScope, { action, payload ->
         if (!live) throw IOException("Not connected")
         link.request(action, payload)
@@ -524,20 +560,27 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         hub.prefetch(selected.id)
     }
 
-    fun openTask(selected: TaskSummary) {
+    fun openTask(selected: TaskSummary) = openTaskSession(selected, null)
+
+    private fun openTaskSession(selected: TaskSummary, preferred: String?) {
         stopConversation()
         task = selected
         // While the link is live, events keep the row current; otherwise read it fresh.
         if (link.state.value != LinkState.Live) store?.refetchTask(selected.id, 0)
         sessions = emptyList()
         load {
-            fun show(items: List<AgentSession>) {
+            fun show(items: List<AgentSession>, cached: Boolean = false) {
+                if (task?.id != selected.id) return
                 sessions = items
                 val current = items.firstOrNull { it.id == session?.id }
+                if (current == null && preferred != null) {
+                    items.firstOrNull { it.id == preferred }?.let { openSession(it); return }
+                    if (cached) return
+                }
                 if (current != null) { session = current; tools.updateMetadata(current) }
                 else (items.firstOrNull { it.id == selected.primarySessionId } ?: items.firstOrNull())?.let(::openSession)
             }
-            store?.cachedSessions(selected.id)?.takeIf { it.isNotEmpty() }?.let(::show)
+            store?.cachedSessions(selected.id)?.takeIf { it.isNotEmpty() }?.let { show(it, cached = true) }
             val fresh = requireNotNull(api).listSessions(selected.id)
             show(fresh)
             store?.saveSessions(selected.id, fresh)
@@ -547,6 +590,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     fun openSession(selected: AgentSession) {
         stopConversation()
         session = selected
+        background.select(selected.id)
+        commands = emptyList()
+        suggestions = emptyList()
         messages = emptyList()
         hasOlder = false
         olderCursor = null
@@ -653,6 +699,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             tools.onConnected()
             dev.onConnected()
             launch { queue.refresh() }
+            launch {
+                background.refresh(connection, selected.id)
+                if (session?.id == selected.id) store?.observeJobs(selected.id, background.jobs.values)
+            }
             refreshHistory(connection, selected.id, reuseOlder = true)
             for (event in inbox) {
                 val payload = event.payload
@@ -660,6 +710,13 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                 dev.onEvent(event)
                 if (payload["session_id"]?.jsonPrimitive?.content != selected.id) continue
                 when (event.action) {
+                    "session.background_work.updated" -> {
+                        background.update(payload)
+                        store?.observeJobs(selected.id, background.jobs.values)
+                    }
+                    "session.background_work.output" -> background.output(payload)
+                    "session.available_commands" -> commands = payload.rows("available_commands").mapNotNull { it.text("name") }
+                    "session.prompt_suggestion" -> suggestions = listOfNotNull(payload.text("text"))
                     "session.conversation.changed" -> {
                         if (payload["scope_id"]?.jsonPrimitive?.content != scopeId) continue
                         if (payload["terminal"]?.jsonPrimitive?.booleanOrNull == true) {
@@ -1069,14 +1126,14 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             } ?: return@launch
             val target = row.toTask() ?: return@launch
             if (workspace?.id != row.workspaceId) snapshot?.workspaces?.firstOrNull { it.id == row.workspaceId }?.let(::applyWorkspace)
-            if (task?.id != target.id) openTask(target)
+            if (task?.id != target.id || (sessionId != null && session?.id != sessionId)) openTaskSession(target, sessionId)
             // Land on the conversation; for approvals and questions open the request itself once it loads.
             tools.selectTab(WorkspaceTab.Chat)
             sessionId?.let { wanted -> if (session?.id != wanted) sessions.firstOrNull { it.id == wanted }?.let(::openSession) }
             if (review) {
                 pendingReview = true
                 withTimeoutOrNull(15_000) { while (inputs.pending == null) delay(250) }
-                inputs.pending?.let { inputs.open(it) }
+                if (task?.id == id && (sessionId == null || sessionId == session?.id)) inputs.pending?.let { inputs.open(it) }
                 pendingReview = false
             }
         }
@@ -1120,13 +1177,24 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
      * While the agent works, a follow-up goes into Kandev's session queue and runs when the turn ends.
      * One explicit request with a stable client id; never replayed on reconnect.
      */
-    fun queueMessage() {
+    fun queueMessage(append: Boolean = false) {
         val selected = session ?: return
         val content = draft.trim()
-        if (!live || sending || content.isEmpty() || selected.queueIncarnationId.isBlank() || queue.full) return
+        if (!live || sending || attachments.importing || (content.isEmpty() && attachments.files.isEmpty()) ||
+            (append && attachments.files.isNotEmpty()) || selected.queueIncarnationId.isBlank() || queue.full || inputs.pending != null) return
         sending = true; sendError = null
         sendJob = viewModelScope.launch {
-            try { if (queue.add(content) && draft.trim() == content) editDraft("") }
+            try {
+                val files = attachments.prepareForSend()
+                if (session?.id != selected.id || !live) return@launch
+                if (queue.add(content, files, append) && session?.id == selected.id) {
+                    if (draft.trim() == content) editDraft("")
+                    if (files.isNotEmpty()) attachments.acknowledged(files)
+                }
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                sendError = "Check the queue before retrying. File handling was not confirmed."
+            }
             finally { sending = false }
         }
     }

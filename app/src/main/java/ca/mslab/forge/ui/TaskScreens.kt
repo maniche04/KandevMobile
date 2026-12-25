@@ -1,5 +1,6 @@
 package ca.mslab.forge.ui
 
+import kotlinx.coroutines.flow.first
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -216,6 +217,8 @@ private fun TaskTopBar(
     onWalkthrough: () -> Unit,
 ) {
     var switcher by remember { mutableStateOf(false) }
+    var panel by remember(model.task?.id, model.session?.id) { mutableStateOf(false) }
+    if (panel) MoreTools(model) { panel = false }
     var menu by remember { mutableStateOf(false) }
     var moveSheet by remember { mutableStateOf(false) }
     var archiveConfirm by remember { mutableStateOf(false) }
@@ -258,6 +261,8 @@ private fun TaskTopBar(
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More", tint = scheme.onSurfaceVariant) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Task & developer tools") }, leadingIcon = { Icon(Icons.Rounded.Build, null) },
+                        onClick = { menu = false; panel = true })
                     if (model.session != null) {
                         DropdownMenuItem(text = { Text("Model, mode & usage") }, leadingIcon = { Icon(Icons.Rounded.Tune, null) },
                             onClick = { menu = false; onSessionControls() })
@@ -326,7 +331,7 @@ internal fun ArchiveTaskDialog(model: ConnectionViewModel, task: TaskSummary, on
         title = { Text("Archive this task?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("“${task.title}” leaves the board and its running agents stop. You can unarchive it in Kandev.")
+                Text("“${task.title}” leaves the board and its running agents stop. Restore it from Inbox → Archived.")
                 model.housekeepingError?.let { ErrorNotice(it) }
             }
         },
@@ -411,7 +416,8 @@ private fun SessionStrip(model: ConnectionViewModel, onOpenControls: () -> Unit)
                         DropdownMenuItem(
                             text = {
                                 Column {
-                                    Text(item.name.ifBlank { "Session ${index + 1}" } + if (item.primary) " · primary" else "",
+                                    Text(item.name.ifBlank { "Session ${index + 1}" } + (if (item.primary) " · primary" else "") +
+                                        (if (item.id in model.task?.summary?.unread.orEmpty()) " · unread" else ""),
                                         style = MaterialTheme.typography.bodyMedium)
                                     Text(listOf(itemVisual.label, relativeTime(item.updatedAt.ifBlank { item.startedAt })).filter { it.isNotBlank() }
                                         .joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
@@ -502,12 +508,17 @@ private fun ConversationContent(
     Column(Modifier.fillMaxSize()) {
         key(session.id) {
             val listState = chat.list
+            val priorRead = remember(session.id) { session.lastRead }
+            val firstUnread = remember(priorRead, model.messages) {
+                val index = model.messages.indexOfFirst { it.id == priorRead }
+                if (index < 0) null else model.messages.drop(index + 1).firstOrNull { it.author == "agent" }?.id
+            }
             val scope = rememberCoroutineScope()
             var detailId by rememberSaveable { mutableStateOf<String?>(null) }
             val outgoing = model.pendingOutgoing
             // Settled approvals become a badge on their tool row instead of a duplicate card.
-            val tracker = remember(model.messages, session, model.currentTurn) {
-                trackSubagents(model.messages, session, model.currentTurn?.id)
+            val tracker = remember(model.messages, session, model.currentTurn, model.background.jobs) {
+                trackSubagents(model.messages, session, model.currentTurn?.id, model.background.jobs.values)
             }
             val groups = remember(tracker.timeline, outgoing) {
                 conversationGroups(tracker.timeline, outgoing.mapNotNull { it.after })
@@ -523,6 +534,20 @@ private fun ConversationContent(
                 if (owner != null) StepSheet(owner.children, id, owner.liveId, approvals, model) { detailId = null }
                 else groups.firstOrNull { group -> group.messages.any { it.id == id } }?.let { group ->
                     StepSheet(group.messages, id, liveId, approvals, model) { detailId = null }
+                }
+            }
+            val latest = model.messages.lastOrNull()
+            val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+            LaunchedEffect(latest?.id, model.live, groups.lastOrNull()?.id) {
+                if (!model.live || latest == null || session.lastRead == latest.id) return@LaunchedEffect
+                val key = groups.lastOrNull()?.id ?: return@LaunchedEffect
+                if (latest.id != groups.last().messages.last().id) return@LaunchedEffect
+                snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == key } }.first { it }
+                kotlinx.coroutines.delay(600)
+                if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+                    listState.layoutInfo.visibleItemsInfo.any { it.key == key } && model.session?.id == session.id) {
+                    runCatching { model.server.resource("task-sessions/${session.id}/mark-read", "POST",
+                        kotlinx.serialization.json.buildJsonObject { put("message_id", kotlinx.serialization.json.JsonPrimitive(latest.id)) }) }
                 }
             }
             // Follow the conversation unless you scrolled up yourself to read; reaching the bottom resumes following.
@@ -563,6 +588,8 @@ private fun ConversationContent(
                         val header = older == null || outgoingAt.containsKey(previousIndex) || outgoingAt.containsKey(olderIndex) ||
                             older.author != message.author || older.turnId != message.turnId || older.requestsInput
                         item(key = group.id) {
+                            if (firstUnread != null && group.messages.any { it.id == firstUnread || it.id == tracker.parentByChild[firstUnread] })
+                                Text("New since last visit", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
                             val agent = tracker.agents[message.id]
                             if (agent != null) SubagentCard(agent) { detailId = it }
                             else MessageCard(group.messages, model, header, approvals, group.messages.last().id == liveId,
@@ -596,7 +623,8 @@ private fun ConversationContent(
                     }
                 }
             }
-            if (working) WorkingBar(model, session) { SubagentMonitor(tracker) { detailId = it } }
+            val monitor: @Composable () -> Unit = { SubagentMonitor(model, tracker) { detailId = it } }
+            if (working) WorkingBar(model, session, monitor) else monitor()
         }
         if (session.state !in setOf("RUNNING", "STARTING")) TodoStrip(model.runtimes[session.id], false)
         // An ended session can't take messages; offer the ways back instead of a composer that would be refused.
@@ -710,11 +738,12 @@ private fun TodoStrip(runtime: RuntimeRow?, running: Boolean) {
 private fun Composer(model: ConnectionViewModel, session: ca.mslab.forge.data.AgentSession, onAttach: () -> Unit) {
     val mode = model.inputMode
     val queueing = mode == InputMode.Queue
-    val canQueue = queueing && session.queueIncarnationId.isNotBlank() && model.attachments.files.isEmpty()
+    val canQueue = queueing && session.queueIncarnationId.isNotBlank()
     val canSend = model.live && model.inputs.pending == null && !model.sending && !model.attachments.importing &&
         !model.sessionActions.busy && (model.draft.isNotBlank() || model.attachments.files.isNotEmpty()) &&
         mode in setOf(InputMode.Direct, InputMode.Steer)
-    val queueEnabled = model.live && canQueue && !model.sending && model.draft.isNotBlank() && !model.queue.full
+    val queueEnabled = model.live && canQueue && !model.sending && !model.attachments.importing && model.inputs.pending == null &&
+        (model.draft.isNotBlank() || model.attachments.files.isNotEmpty()) && !model.queue.full
     val enabled = if (queueing) queueEnabled else canSend
     val providerAccent = providerAccentColor(model.task?.agentName ?: session.agentProfileId, ForgeTheme.isDark)
     val scheme = MaterialTheme.colorScheme
@@ -725,9 +754,12 @@ private fun Composer(model: ConnectionViewModel, session: ca.mslab.forge.data.Ag
                 model.sendError?.let { ErrorNotice(it) }
                 model.queue.error?.let { ErrorNotice(it) }
                 if (model.queue.count > 0) QueuePanel(model)
+                val commands = if (model.draft.startsWith("/")) model.commands.map { "/" + it.trimStart('/') }
+                    .filter { it.startsWith(model.draft, true) }.take(6) else if (model.draft.isEmpty()) model.suggestions else emptyList()
+                if (commands.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    commands.forEach { choice -> TextButton({ model.editDraft(choice + " ") }) { Text(choice.take(80)) } }
+                }
                 AttachmentComposer(model)
-                if (queueing && model.attachments.files.isNotEmpty()) InfoNotice("Files can't be queued. Send them once this turn ends.",
-                    Modifier.padding(horizontal = 4.dp), Icons.Rounded.AttachFile)
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IconButton(onClick = onAttach, modifier = Modifier.size(44.dp),
                         enabled = !model.sending && !model.attachments.importing && model.attachments.files.size < MAX_ATTACHMENTS) {

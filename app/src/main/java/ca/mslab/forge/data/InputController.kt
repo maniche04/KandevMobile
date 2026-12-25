@@ -61,8 +61,31 @@ internal class InputController(
     }
     fun answer(question: InputQuestion, selected: String? = null, text: String = "") {
         if (busy) return
-        answers = answers + (question.id to QuestionAnswer(question.id, selected?.let(::listOf).orEmpty(), text))
+        answers = answers + (question.id to (answers[question.id] ?: QuestionAnswer(question.id)).copy(
+            selected = selected?.let(::listOf).orEmpty(), text = text))
         scheduleDraft()
+    }
+    fun evidence(id: String, update: (QuestionAnswer) -> QuestionAnswer) {
+        if (busy || (opened as? PendingInput.Questions)?.questions?.none { it.id == id } != false) return
+        answers = answers + (id to update(answers[id] ?: QuestionAnswer(id)))
+        scheduleDraft()
+    }
+    fun upload(id: String, file: suspend () -> JsonObject) {
+        if (!enabled) return
+        val token = generation
+        busy = true
+        action = scope.launch {
+            try {
+                val uploaded = file()
+                if (generation == token) {
+                    busy = false
+                    evidence(id) { it.copy(attachments = it.attachments + uploaded) }
+                }
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                error = "File upload was not confirmed."
+            } finally { if (generation == token) busy = false }
+        }
     }
     fun rejectReason(value: String) { if (!busy) { reason = value; scheduleDraft() } }
     private fun scheduleDraft() { draftWrite?.cancel(); draftWrite = scope.launch { delay(250); persistDraft() } }

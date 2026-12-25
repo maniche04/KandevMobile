@@ -16,7 +16,8 @@ internal data class QueuedMessage(val id: String, val content: String = "", val 
 internal data class QueueStatus(val entries: List<QueuedMessage> = emptyList(), val count: Int = 0, val max: Int = 10,
     @SerialName("session_id") val sessionId: String = "",
     @SerialName("session_incarnation_id") val incarnationId: String = "",
-    @SerialName("auto_run") val autoRun: Boolean = true)
+    @SerialName("auto_run") val autoRun: Boolean? = null,
+    @SerialName("auto_merge_enabled") val autoMerge: Boolean? = null)
 
 /** How a draft leaves the composer for this session right now. */
 internal enum class InputMode { Direct, Steer, Queue, Unavailable }
@@ -90,13 +91,16 @@ internal class QueueController(
     }
 
     /** Adds a follow-up. Returns true once Kandev confirmed it, so the caller can clear the draft. */
-    suspend fun add(content: String): Boolean {
+    suspend fun add(content: String, files: List<MessageAttachment> = emptyList(), append: Boolean = false): Boolean {
+        require(!append || files.isEmpty())
         val ids = identity() ?: return false
         error = null
         return try {
-            request("message.queue.add", JsonObject(ids + buildJsonObject {
-                put("content", content); put("client_queue_id", UUID.randomUUID().toString())
-            }), 10_000)
+            request(if (append) "message.queue.append" else "message.queue.add", JsonObject(ids + buildJsonObject {
+                put("content", content)
+                if (!append) put("client_queue_id", UUID.randomUUID().toString())
+                if (files.isNotEmpty()) put("attachments", json.encodeToJsonElement(files))
+            }), if (files.isNotEmpty() || append) 35_000 else 10_000)
             refresh(); true
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
@@ -115,6 +119,11 @@ internal class QueueController(
     })
 
     fun remove(entryId: String) = mutate(entryId, "message.queue.remove", buildJsonObject { put("entry_id", entryId) })
+
+    fun merge(id: String) = mutate(id, "message.queue.merge", buildJsonObject { put("entry_id", id) })
+    fun policy(autoRun: Boolean, enabled: Boolean) = mutate("policy",
+        if (autoRun) "message.queue.auto_run.set" else "message.queue.auto_merge.set",
+        buildJsonObject { put("enabled", enabled) })
 
     fun clear() = mutate("all", "message.queue.cancel", buildJsonObject { })
 
@@ -142,7 +151,7 @@ internal class QueueController(
                 request("message.queue.update", JsonObject(ids + buildJsonObject {
                     put("entry_id", entryId); put("lease_id", lease); put("operation_id", UUID.randomUUID().toString())
                     put("expected_target_revision", begun.getValue("target_revision").jsonPrimitive.long); put("content", content.trim())
-                    put("entity_references", JsonArray(emptyList()))
+                    // Omission preserves references added in Web. An explicit empty array deletes them.
                 }), 10_000)
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
@@ -162,7 +171,7 @@ internal class QueueController(
         val current = generation
         working = working + key; error = null
         scope.launch {
-            try { request(action, JsonObject(ids + extra), 15_000) }
+            try { request(action, JsonObject(ids + extra), 35_000) }
             catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 if (current == generation) error = failure(e, "Kandev didn't confirm that. Check the queue before retrying.")

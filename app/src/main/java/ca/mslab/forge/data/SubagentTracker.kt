@@ -2,6 +2,7 @@ package ca.mslab.forge.data
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
 data class SubagentTask(
@@ -68,7 +69,7 @@ private fun ChatMessage.phase(current: Boolean): AgentPhase {
 }
 
 /** Rebuild from the loaded snapshot so late parents, revisions and removals are reversible. */
-internal fun trackSubagents(messages: List<ChatMessage>, session: AgentSession, turnId: String?): SubagentTracker {
+internal fun trackSubagents(messages: List<ChatMessage>, session: AgentSession, turnId: String?, jobs: Collection<JsonObject> = emptyList()): SubagentTracker {
     val working = session.state in setOf("RUNNING", "STARTING")
     val visible = visibleMessages(messages)
     val parents = visible.filter { it.isSubagent }
@@ -87,21 +88,50 @@ internal fun trackSubagents(messages: List<ChatMessage>, session: AgentSession, 
     }
     val currentId = turnId ?: messages.lastOrNull { it.turnId != null }?.turnId
     fun current(m: ChatMessage) = working && m.turnId == currentId
+    val workers = jobs.filter { it.text("kind") == "subagent" }
+    val linked = mutableSetOf<String>()
     val agents = parents.associate { parent ->
-        parent.id to Subagent(parent, children[parent.id].orEmpty(), parent.phase(current(parent)))
+        val job = workers.firstOrNull { it.text("source_message_id") == parent.id } ?:
+            workers.singleOrNull { it.text("source_call_id") != null && it.text("source_call_id") == parent.metadata?.toolCallId &&
+                (it.text("origin_turn_id") == null || it.text("origin_turn_id") == parent.turnId) }
+        val phase = when (job?.text("state")) {
+            "running", "waiting" -> AgentPhase.Background
+            "failed" -> AgentPhase.Failed
+            "completed" -> AgentPhase.Completed
+            "interrupted" -> AgentPhase.Cancelled
+            "ended" -> AgentPhase.Unknown
+            else -> parent.phase(current(parent))
+        }
+        job?.text("work_id")?.let(linked::add)
+        parent.id to Subagent(parent, children[parent.id].orEmpty(), phase)
     }
-    val current = agents.values.filter { current(it.message) }
+    val current = agents.values.filter { current(it.message) || it.active }
+    val observed = current.count { it.active } + workers.count { it.runningWork && it.text("work_id") !in linked }
     return SubagentTracker(visible.filterNot { it.id in owners }, agents, owners, current,
-        if (working) maxOf(session.subagents ?: 0, current.count { it.active }) else 0)
+        maxOf(if (working) session.subagents ?: 0 else 0, observed))
 }
 
 /** Lightweight per-session evidence for the task list. Never retain prompts or results. */
-internal data class ObservedAgents(val turnId: String?, val ids: Set<String>) {
+internal data class ObservedAgents(val turnId: String?, val ids: Set<String>,
+    val calls: Map<String, String> = emptyMap(), val workers: List<Worker> = emptyList()) {
+    data class Worker(val message: String?, val call: String?, val turn: String?, val running: Boolean)
+
+    val count: Int get() = workers.count { it.running } + ids.count { id ->
+        workers.none { it.message == id || (it.call != null && it.call == calls[id] && (it.turn == null || it.turn == turnId)) }
+    }
+
+    fun withJobs(jobs: Collection<JsonObject>) = copy(workers = jobs.filter { it.text("kind") == "subagent" }.map {
+        Worker(it.text("source_message_id"), it.text("source_call_id"), it.text("origin_turn_id"), it.runningWork)
+    })
+
     fun update(message: ChatMessage): ObservedAgents {
         if (!message.isSubagent) return this
         val previous = if (turnId == message.turnId) ids else emptySet()
         val active = message.phase(true) in setOf(AgentPhase.Background, AgentPhase.Running)
-        return ObservedAgents(message.turnId, if (active) previous + message.id else previous - message.id)
+        val links = if (turnId == message.turnId) calls - message.id else emptyMap()
+        val call = message.metadata?.toolCallId
+        return copy(turnId = message.turnId, ids = if (active) previous + message.id else previous - message.id,
+            calls = if (active && !call.isNullOrBlank()) links + (message.id to call) else links)
     }
 
     companion object {

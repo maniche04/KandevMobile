@@ -32,6 +32,7 @@ data class TaskSummary(
     @SerialName("primary_session_pending_action") val sessionPendingAction: String? = null,
     @SerialName("task_pending_action") val taskPendingAction: String? = null,
     @SerialName("archived_at") val archivedAt: String? = null,
+    @SerialName("wip_admitted") val admitted: Boolean = true,
     val position: Double = 0.0,
     @SerialName("workspace_id") val workspaceId: String = "",
 ) {
@@ -56,6 +57,13 @@ data class TaskStatusSummary(
     @SerialName("pending_action") val pendingAction: String? = null,
     @SerialName("foreground_activity") val activity: String? = null,
     @SerialName("primary_session") val primarySession: SessionRef? = null,
+    @SerialName("launch_queue") val launchQueue: JsonObject? = null,
+    @SerialName("quota_wait") val quotaWait: JsonObject? = null,
+    @SerialName("task_error") val taskError: TaskError? = null,
+    @SerialName("turn_error") val turnError: TaskError? = null,
+    @SerialName("completion_gate") val gate: JsonObject? = null,
+    @SerialName("pull_request") val pullRequest: JsonObject? = null,
+    @SerialName("unread_session_ids") val unread: List<String> = emptyList(),
     @SerialName("queued_prompt_count") val queuedPrompts: Int = 0,
     @SerialName("active_subagent_count") val subagents: Int? = null,
 )
@@ -123,6 +131,7 @@ data class AgentSession(val id: String, val name: String = "", val state: String
     /** A send right now would be delivered into the running turn (mid-turn steering) instead of queued. */
     @SerialName("supports_steering") val supportsSteering: Boolean = false,
     @SerialName("active_subagent_count") val subagents: Int? = null,
+    @SerialName("last_read_message_id") val lastRead: String? = null,
     @SerialName("error_message") val errorMessage: String = "")
 @Serializable
 internal data class SessionList(val sessions: List<AgentSession>, val total: Int)

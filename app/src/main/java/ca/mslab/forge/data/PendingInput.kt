@@ -16,13 +16,15 @@ data class PermissionOption(@SerialName("option_id") val id: String, val name: S
 data class PermissionDetails(val command: String? = null, val path: String? = null, val cwd: String? = null,
     val description: String? = null, @SerialName("raw_input") val rawInput: JsonObject? = null)
 @Serializable
-data class QuestionOption(@SerialName("option_id") val id: String, val label: String, val description: String = "")
+data class QuestionOption(@SerialName("option_id") val id: String, val label: String, val description: String = "", val images: List<JsonObject> = emptyList())
 @Serializable
 data class InputQuestion(val id: String, val title: String = "", val prompt: String,
-    val options: List<QuestionOption> = emptyList(), @SerialName("allow_custom_text") val allowCustom: Boolean? = null)
+    val options: List<QuestionOption> = emptyList(), @SerialName("allow_custom_text") val allowCustom: Boolean? = null,
+    val images: List<JsonObject> = emptyList(), @SerialName("image_groups") val imageGroups: List<JsonObject> = emptyList())
 @Serializable
 data class QuestionAnswer(@SerialName("question_id") val questionId: String,
-    @SerialName("selected_options") val selected: List<String> = emptyList(), @SerialName("custom_text") val text: String = "")
+    @SerialName("selected_options") val selected: List<String> = emptyList(), @SerialName("custom_text") val text: String = "",
+    val attachments: List<JsonObject> = emptyList(), val annotations: List<JsonObject> = emptyList())
 @Serializable internal data class AnswerDraft(val answers: List<QuestionAnswer> = emptyList(), val reason: String = "")
 @Serializable
 internal data class ClarificationResolution(val success: Boolean, val claimed: Boolean, val status: String,

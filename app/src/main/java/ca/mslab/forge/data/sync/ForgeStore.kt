@@ -68,10 +68,12 @@ internal class ForgeStore(
 
     private val observed = MutableStateFlow<Map<String, ObservedAgents>>(emptyMap())
 
+    internal fun observeJobs(id: String, jobs: Collection<JsonObject>) = observeAgents(id) { it.withJobs(jobs) }
+
     private fun observeAgents(id: String, change: (ObservedAgents) -> ObservedAgents) {
         observed.update { sessions ->
             val next = change(sessions[id] ?: ObservedAgents(null, emptySet()))
-            if (next.ids.isEmpty()) sessions - id else sessions + (id to next)
+            if (next.ids.isEmpty() && next.workers.isEmpty()) sessions - id else sessions + (id to next)
         }
     }
 
@@ -80,7 +82,7 @@ internal class ForgeStore(
             .combine(observed) { tasks, agents ->
                 tasks.map { task ->
                     val id = task.summary?.primarySession?.id?.ifBlank { null } ?: task.primarySessionId
-                    val count = agents[id]?.ids?.size ?: 0
+                    val count = agents[id]?.count ?: 0
                     if (count <= (task.summary?.subagents ?: task.subagents)) task
                     else task.copy(subagents = count, summary = task.summary?.copy(subagents = count))
                 }
@@ -107,7 +109,7 @@ internal class ForgeStore(
         dao.replaceConversation(ConversationRow(sessionId, value.cursor, value.hasOlder, value.depth, System.currentTimeMillis()),
             value.messages.map { it.toRow() })
         val snapshot = ObservedAgents.from(value.messages)
-        observeAgents(sessionId) { snapshot }
+        observeAgents(sessionId) { snapshot.copy(workers = it.workers) }
     }
 
     // Revalidation --------------------------------------------------------------------------------

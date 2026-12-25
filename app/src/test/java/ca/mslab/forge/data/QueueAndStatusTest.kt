@@ -67,6 +67,7 @@ class QueueAndStatusTest {
             when (action) {
                 "message.queue.edit.begin" -> buildJsonObject { put("lease_id", "L"); put("target_revision", 3) }
                 "message.queue.update" -> {
+                    assertFalse("Text edits must preserve Web references", "entity_references" in payload)
                     assertEquals("L", payload["lease_id"]?.jsonPrimitive?.content)
                     assertEquals(3L, payload["expected_target_revision"]?.jsonPrimitive?.long)
                     throw KandevApiException("rejected", "edit_conflict")

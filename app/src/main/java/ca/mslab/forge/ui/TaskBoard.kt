@@ -153,6 +153,7 @@ private fun BoardCard(task: TaskSummary, repository: String?, activity: String?,
                 Text(relativeTime(task.lastActivityAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
             }
             if (status.working || urgent) SubagentBadge(task)
+            StatusDetails(task)
             // Running: what it is doing right now (the tool or command from the conversation, not a guess).
             if (status.working) activity?.removePrefix("Running ")?.takeIf { it.isNotBlank() }?.let {
                 Text(it, style = MaterialTheme.typography.labelSmall, fontFamily = ForgeCodeFont, color = look.color,
